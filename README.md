@@ -61,7 +61,7 @@ FastAPI control API ── WebSocket ── Vue dashboard
 ## Current implementation
 
 - FastAPI backend, SQLite media catalog, normalized event ingestion, persistent event audit, idempotency, and WebSocket updates.
-- Platform adapter protocol and a local simulator adapter for development event replay; official platform connectors are not included yet.
+- Platform adapter protocol, local simulator, and a Douyin event connector consuming the separate `jwwsjlm/douyinLive` service over the internal Docker network.
 - Song request protection: per-user cooldown and global same-song cooldown, configurable through environment variables.
 - FFprobe-backed media validation and metadata indexing (duration, resolution, frame rate, codecs, file size), plus title/tag matching.
 - Priority scheduler with P0 preemption, cursor-based resume, and standby looping.
@@ -163,4 +163,4 @@ The dashboard includes a muted HTML5 video preview of the currently scheduled pr
 
 ## DouyinLive event source
 
-AvatarLive consumes the local WebSocket API from [jwwsjlm/douyinLive](https://github.com/jwwsjlm/douyinLive); it does not reimplement Douyin scraping, signing, or upstream protocol handling. Start that service separately and set `DOUYINLIVE_WS_URL=ws://host.docker.internal:1088/ws/{live_id}`, `DOUYINLIVE_ROOM_ID`, and optionally `DOUYINLIVE_API_KEY` in `.env`. The backend reconnects automatically and normalizes supported chat, gift, like, ordinary room-arrival, and explicit fan-club messages into the existing event pipeline. Ordinary member-arrival messages are never inferred to be paid membership; ambiguous social messages are ignored rather than guessed. The dashboard displays connection status and received events. Keep both services local-only.
+Docker Compose starts [jwwsjlm/douyinLive](https://github.com/jwwsjlm/douyinLive) automatically as the `douyinlive` service using the pinned `ghcr.io/jwwsjlm/douyinlive:v2.3.1` image. AvatarLive connects to `ws://douyinlive:1088/ws/{live_id}` over the private Compose network; the DouyinLive port is not published on the host. Set `DOUYINLIVE_ROOM_ID` in `.env`. `DOUYINLIVE_API_KEY` is optional; when set, Compose passes the same key to both services. `docker compose up -d` starts all three services, and the DouyinLive health check gates backend startup. The backend reconnects automatically and normalizes supported chat, gift, like, ordinary room-arrival, and explicit fan-club messages into the existing event pipeline. Ordinary member-arrival messages are never inferred to be paid membership; ambiguous social messages are ignored rather than guessed. The dashboard displays connection status and received events. To upgrade the upstream service, deliberately change `DOUYINLIVE_IMAGE` in `.env` and recreate the stack.

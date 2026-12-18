@@ -31,7 +31,7 @@ services:
       AI_REQUEST_TIMEOUT: ${AI_REQUEST_TIMEOUT:-12}
       AI_MAX_CANDIDATES: ${AI_MAX_CANDIDATES:-80}
       AI_CONTEXT_TTL_SECONDS: ${AI_CONTEXT_TTL_SECONDS:-1800}
-      DOUYINLIVE_WS_URL: ${DOUYINLIVE_WS_URL:-}
+      DOUYINLIVE_WS_URL: ${DOUYINLIVE_WS_URL:-ws://douyinlive:1088/ws/{live_id}}
       DOUYINLIVE_ROOM_ID: ${DOUYINLIVE_ROOM_ID:-}
       DOUYINLIVE_API_KEY: ${DOUYINLIVE_API_KEY:-}
     volumes:
@@ -39,11 +39,22 @@ services:
       - ./media:/media:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      douyinlive:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  douyinlive:
+    image: ${DOUYINLIVE_IMAGE:-ghcr.io/jwwsjlm/douyinlive:v2.3.1}
+    container_name: douyinlive
+    restart: unless-stopped
+    environment:
+      APP_API_KEY: ${DOUYINLIVE_API_KEY:-}
+    # Internal Compose network only; no host port is published.
 
   dashboard:
     build:

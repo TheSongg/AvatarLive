@@ -61,7 +61,7 @@ FastAPI 控制 API ── WebSocket ── Vue 管理界面
 ## 当前已实现
 
 - FastAPI 后端、SQLite 媒体目录、标准化事件接入、事件审计、幂等处理和 WebSocket 更新。
-- 平台适配器协议及本地模拟器适配器，可用于开发阶段回放事件；目前尚未包含真实平台连接器。
+- 平台适配器协议、本地模拟器，以及通过 Docker 内部网络消费独立 `jwwsjlm/douyinLive` 服务的抖音事件连接器。
 - 点歌防刷：按用户冷却和全局同歌曲冷却，可通过环境变量配置。
 - 基于 FFprobe 的媒体校验和元数据索引，包括时长、分辨率、帧率、编码和文件大小。
 - 支持 P0 抢占、保存播放位置后恢复，以及待机视频循环。
@@ -183,4 +183,4 @@ MIT，详见 [LICENSE](LICENSE)。
 
 ## 抖音弹幕接口对接（douyinLive）
 
-AvatarLive 直接消费 [jwwsjlm/douyinLive](https://github.com/jwwsjlm/douyinLive) 的本地 WebSocket 接口，不重复实现抖音抓取、签名和上游协议。请单独启动 douyinLive，再在 `.env` 配置 `DOUYINLIVE_WS_URL=ws://host.docker.internal:1088/ws/{live_id}`、`DOUYINLIVE_ROOM_ID`；如服务启用了 API Key，再配置 `DOUYINLIVE_API_KEY`。后端自动重连，并将弹幕、礼物、点赞、普通进场和明确的粉丝团消息转换为现有事件，进入规则、AI 意图识别、审计和播放队列。普通成员进场不会被推断为付费会员；语义不明确的社交消息会忽略。后台显示连接状态和收到的事件。两个服务都保持本机/内网使用。
+Docker Compose 会自动启动 [jwwsjlm/douyinLive](https://github.com/jwwsjlm/douyinLive)，使用固定版本镜像 `ghcr.io/jwwsjlm/douyinlive:v2.3.1`，服务名为 `douyinlive`。AvatarLive 通过 Docker 私有网络连接 `ws://douyinlive:1088/ws/{live_id}`，1088 端口不映射到宿主机。只需在 `.env` 设置 `DOUYINLIVE_ROOM_ID`。`DOUYINLIVE_API_KEY` 为可选项；设置后 Compose 会将相同密钥传给两个容器。执行 `docker compose up -d` 即可启动全部服务，douyinLive 健康检查通过后才启动 AvatarLive 后端。后端自动重连，并将弹幕、礼物、点赞、普通进场和明确的粉丝团消息转换为现有事件，进入规则、AI 意图识别、审计和播放队列。普通成员进场不会被推断为付费会员；语义不明确的社交消息会忽略。后台显示连接状态和收到的事件。需要升级上游服务时，主动修改 `.env` 中的 `DOUYINLIVE_IMAGE` 并重建容器。
