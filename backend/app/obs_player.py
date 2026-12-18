@@ -15,6 +15,8 @@ class ObsMediaPlayer:
         self.port = int(os.getenv("OBS_PORT", "4455"))
         self.password = os.getenv("OBS_PASSWORD", "")
         self.input_name = os.getenv("OBS_MEDIA_INPUT", "AvatarLivePlayer")
+        self.media_root = os.path.realpath(os.getenv("AVATARLIVE_MEDIA", "/media"))
+        self.obs_media_root = os.getenv("OBS_MEDIA_ROOT", self.media_root)
         self.timeout = float(os.getenv("OBS_TIMEOUT", "5"))
         self._client: Any = None
         self._lock = asyncio.Lock()
@@ -42,12 +44,17 @@ class ObsMediaPlayer:
             return await asyncio.to_thread(self._call, method, *args, **kwargs)
 
     async def play(self, path: str, *, looping: bool = False, cursor: float = 0.0) -> None:
-        if not os.path.isfile(path):
-            raise FileNotFoundError(f"Media file not found: {path}")
+        container_path = os.path.realpath(path)
+        if not os.path.isfile(container_path):
+            raise FileNotFoundError(f"Media file not found in backend container: {container_path}")
+        relative = os.path.relpath(container_path, self.media_root)
+        if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+            raise ValueError("Media file must be inside AVATARLIVE_MEDIA")
+        obs_path = os.path.join(self.obs_media_root, relative)
         await self._invoke(
             "set_input_settings",
             self.input_name,
-            {"local_file": path, "looping": looping},
+            {"local_file": obs_path, "looping": looping},
             True,
         )
         await self._invoke(
