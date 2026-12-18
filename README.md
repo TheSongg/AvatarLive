@@ -61,8 +61,8 @@ FastAPI control API ── WebSocket ── Vue dashboard
 - Backend: Python 3.12+, FastAPI, Pydantic, asyncio
 - Frontend: Vue 3 + TypeScript
 - Persistence: SQLite for the MVP; PostgreSQL can be added for multi-instance deployments
-- Playback: FFmpeg/ffprobe with a player abstraction
-- Streaming integration: OBS WebSocket (optional; OBS remains the recommended scene and stream controller)
+- Playback: OBS WebSocket v5 Media Source control (pre-produced files only)
+- Streaming integration: OBS WebSocket (OBS remains the scene and stream controller)
 - Deployment: Docker Compose
 
 ## Repository status
@@ -105,7 +105,7 @@ Send a development song-request event:
 python scripts/send_demo_event.py --type song_request --song "晴天"
 ```
 
-The initial scheduler currently simulates clip timing; it does **not yet send media to OBS**. Actual OBS/FFmpeg playback is a required next milestone before using this project for a real livestream. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/MEDIA_LIBRARY.md](docs/MEDIA_LIBRARY.md).
+The backend now includes an OBS WebSocket media player. It remains disabled by default: configure OBS and the shared media path, then set `OBS_ENABLED=true` in `.env`. Without that setting the scheduler stays in simulation mode and does not send video to OBS. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/MEDIA_LIBRARY.md](docs/MEDIA_LIBRARY.md).
 
 ## Safety and operational notes
 
