@@ -393,6 +393,8 @@ def add_asset(data: AssetIn):
         metadata = probe_media(path)
     except MediaProbeError as exc:
         raise HTTPException(422, f"Media validation failed: {exc}")
+    if data.asset_type == "song" and not metadata["has_audio"]:
+        raise HTTPException(422, "Song assets must contain an embedded audio stream")
     asset_id = str(uuid.uuid4())
     try:
         with db() as c:
@@ -430,6 +432,10 @@ def scan_assets():
         parts = path.relative_to(MEDIA_ROOT).parts
         folder = parts[0].lower() if len(parts) > 1 else "other"
         asset_type = folder if folder in ASSET_TYPES else "other"
+        if asset_type == "song" and not metadata["has_audio"]:
+            skipped.append({"path": str(resolved.relative_to(MEDIA_ROOT)),
+                            "reason": "Song assets must contain an embedded audio stream"})
+            continue
         with db() as c:
             exists = c.execute("SELECT 1 FROM assets WHERE path=?", (str(resolved),)).fetchone()
             c.execute("""INSERT INTO assets
