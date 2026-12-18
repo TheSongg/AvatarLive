@@ -10,11 +10,11 @@ import obsws_python as obs
 class ObsMediaPlayer:
     """Controls one pre-configured OBS Media Source over obs-websocket v5."""
 
-    def __init__(self) -> None:
+    def __init__(self, input_name: str | None = None) -> None:
         self.host = os.getenv("OBS_HOST", "127.0.0.1")
         self.port = int(os.getenv("OBS_PORT", "4455"))
         self.password = os.getenv("OBS_PASSWORD", "")
-        self.input_name = os.getenv("OBS_MEDIA_INPUT", "AvatarLivePlayer")
+        self.input_name = input_name or os.getenv("OBS_MEDIA_INPUT", "AvatarLivePlayer")
         self.media_root = os.path.realpath(os.getenv("AVATARLIVE_MEDIA", "/media"))
         self.obs_media_root = os.getenv("OBS_MEDIA_ROOT", self.media_root)
         self.timeout = float(os.getenv("OBS_TIMEOUT", "5"))
@@ -120,6 +120,20 @@ class ObsMediaPlayer:
             "cursor": max(0.0, float(cursor or 0) / 1000.0),
             "duration": max(0.0, float(duration or 0) / 1000.0),
         }
+
+    async def set_muted(self, muted: bool) -> None:
+        await self._invoke("set_input_mute", self.input_name, bool(muted))
+
+    async def set_visible(self, scene_name: str, visible: bool) -> None:
+        item = await self._invoke("get_scene_item_id", scene_name, self.input_name)
+        scene_item_id = getattr(item, "scene_item_id", None)
+        if scene_item_id is None:
+            raise RuntimeError(
+                f"OBS source {self.input_name!r} was not found in scene {scene_name!r}"
+            )
+        await self._invoke(
+            "set_scene_item_enabled", scene_name, int(scene_item_id), bool(visible)
+        )
 
     async def close(self) -> None:
         client, self._client = self._client, None

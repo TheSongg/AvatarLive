@@ -1,6 +1,6 @@
 # OBS media output setup
 
-AvatarLive plays **existing local video files** through one OBS Media Source. It does not render or generate video.
+AvatarLive plays **existing local video files** through OBS Media Sources. It does not render or generate video. The default P0 behavior uses pause/resume; optional dual-source overlay mode keeps the base decoder running while a P0 clip is displayed above it.
 
 ## 1. Configure OBS
 
@@ -66,12 +66,34 @@ curl http://localhost:8000/api/playback
 
 A successful playback should be visible in OBS and the API should report the current item. Check backend logs and `last_error` in `GET /api/playback` if the source does not play.
 
-## 5. Current behavior and limitations
+## 5. Optional dual-source P0 overlay
+
+To keep the currently playing base clip decoding while a P0 gift/member clip is shown, configure a second Media Source in the same livestream scene:
+
+1. Keep the base source named by `OBS_MEDIA_INPUT` (default `AvatarLivePlayer`).
+2. Add a second Media Source named exactly `P0MemberPlayer` (or `OBS_P0_MEDIA_INPUT`).
+3. Put the P0 source **above** the base source in the scene's source order.
+4. Set the P0 source initially hidden. Disable **Close file when inactive** so OBS does not repeatedly tear down its decoder.
+5. Ensure both sources can read the same media directory and OBS WebSocket can control scene items and input mute.
+6. Set:
+
+```dotenv
+OBS_ENABLED=true
+OBS_P0_MODE=overlay
+OBS_P0_SCENE=YourLiveSceneName
+OBS_P0_MEDIA_INPUT=P0MemberPlayer
+```
+
+Priority-0 items are handled by a separate worker and displayed on the second source. The base source is not paused or seeked. Base audio is muted while the overlay is visible; P0 audio is enabled. The overlay is hidden after playback and base audio is restored.
+
+The worker waits for OBS to report P0 as PLAYING with a positive media cursor before revealing it. This is a readiness heuristic, **not a rendered-frame acknowledgement**. Verify the exact OBS version, codecs, scene and stream output before production use. This does not guarantee zero encoder or network drops.
+
+## 6. Current behavior and limitations
 
 - P0 gift/membership/super-chat clips can interrupt lower-priority content.
 - P1/P2 clips are queued according to their priority and insertion order.
 - Interrupted content is resumed from the last cursor reported by OBS, after higher-priority queued items finish.
 - Standby media is configured to loop until a higher-priority event arrives.
 - Resume position accuracy depends on the media format, OBS decoder, and keyframe/seek behavior.
-- This version controls one OBS Media Source. It does not yet implement seamless crossfades, multi-scene routing, independent audio buses, or multi-room playback.
+- Default mode controls one OBS Media Source. Optional P0 overlay mode uses two sources and simple audio muting; it does not implement crossfades, multi-scene routing, independent audio buses, or multi-room playback.
 - Actual playback must be verified on the target OBS host before using the system for a production livestream.

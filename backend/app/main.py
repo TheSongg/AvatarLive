@@ -23,6 +23,11 @@ ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
 MEDIA_ROOT = Path(os.getenv("AVATARLIVE_MEDIA", str(ROOT / "media"))).resolve()
 DB_PATH = Path(os.getenv("AVATARLIVE_DB", str(ROOT / "avatarlive.db")))
 OBS_ENABLED = os.getenv("OBS_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
+OBS_P0_MODE = os.getenv("OBS_P0_MODE", "pause").strip().lower()
+if OBS_P0_MODE not in {"pause", "overlay"}:
+    raise RuntimeError("OBS_P0_MODE must be 'pause' or 'overlay'")
+if OBS_P0_MODE == "overlay" and not OBS_ENABLED:
+    raise RuntimeError("OBS_ENABLED=true is required when OBS_P0_MODE=overlay")
 LOG = logging.getLogger("avatarlive")
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
@@ -253,6 +258,16 @@ class Playback:
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
         self.player = ObsMediaPlayer() if OBS_ENABLED else None
+        self.p0_player = (
+            ObsMediaPlayer(input_name=os.getenv("OBS_P0_MEDIA_INPUT", "P0MemberPlayer"))
+            if OBS_ENABLED and OBS_P0_MODE == "overlay" else None
+        )
+        self.p0_scene = os.getenv("OBS_P0_SCENE", "").strip()
+        if self.p0_player and not self.p0_scene:
+            raise RuntimeError("OBS_P0_SCENE is required when OBS_P0_MODE=overlay")
+        self.p0_task: asyncio.Task | None = None
+        self.p0_current: dict[str, Any] | None = None
+        self.p0_skip_requested = asyncio.Event()
         self.last_error: str | None = None
         self.last_failed_item: dict[str, Any] | None = None
         self.last_obs_status: dict[str, Any] | None = None
@@ -365,7 +380,8 @@ class Playback:
         await self.broadcast({"type": "queue_updated", "item": item.model_dump()})
 
     async def next_item(self) -> dict[str, Any] | None:
-        for priority in range(4):
+        priorities = range(1, 4) if OBS_P0_MODE == "overlay" else range(4)
+        for priority in priorities:
             q = self.queues[priority]
             if not q.empty():
                 _, item = await q.get()
@@ -377,10 +393,14 @@ class Playback:
         entries = []
         for priority, q in self.queues.items():
             entries.extend((seq, item) for seq, item in list(q._queue))
-        return [item for _, item in sorted(entries, key=lambda pair: (pair[1]["priority"], pair[0]))]
+        ordered = [item for _, item in sorted(entries, key=lambda pair: (pair[1]["priority"], pair[0]))]
+        if self.p0_current and ordered and ordered[0].get("id") == self.p0_current.get("id"):
+            ordered = ordered[1:]
+        return ordered
 
     def has_higher_priority(self, priority: int) -> bool:
-        return any(not self.queues[p].empty() for p in range(priority))
+        priorities = range(1, priority) if OBS_P0_MODE == "overlay" else range(priority)
+        return any(not self.queues[p].empty() for p in priorities)
 
     async def pause(self) -> None:
         if self.current is None or self.status not in {"playing", "starting"}:
@@ -406,6 +426,10 @@ class Playback:
         await self.broadcast({"type": "playback_resumed", "item": self.current})
 
     async def skip(self) -> None:
+        if self.p0_current is not None:
+            self.p0_skip_requested.set()
+            await self.broadcast({"type": "p0_overlay_skip_requested", "item": self.p0_current})
+            return
         if self.current is None:
             raise HTTPException(409, "There is no active clip to skip")
         self.skip_requested.set()
@@ -427,6 +451,93 @@ class Playback:
         await self.broadcast({"type": "queue_cleared", "removed": removed})
         return removed
 
+    async def run_p0_overlay(self) -> None:
+        """Play P0 clips on a second OBS source without pausing the base decoder."""
+        if self.p0_player is None:
+            return
+        overlay = self.p0_player
+        base = self.player
+        assert base is not None
+        await overlay.set_muted(True)
+        await overlay.set_visible(self.p0_scene, False)
+        while True:
+            queue = self.queues[0]
+            if queue.empty():
+                await asyncio.sleep(0.2)
+                continue
+            # Keep the item in the durable queue until playback completes.
+            _, item = queue._queue[0]
+            self.p0_current = item
+            self.p0_skip_requested.clear()
+            remove_item = True
+            await self.broadcast({"type": "p0_overlay_starting", "item": item})
+            base_muted = False
+            try:
+                await overlay.play(item["path"], looping=False)
+                deadline = time.monotonic() + self.obs_start_timeout
+                first_frame_ready = False
+                while time.monotonic() < deadline:
+                    if self.p0_skip_requested.is_set():
+                        break
+                    media = await overlay.status()
+                    state = media["state"].upper()
+                    if state.endswith("ERROR"):
+                        raise RuntimeError(f"OBS reported P0 media error for {item['path']}")
+                    if state.endswith("PLAYING") and media["cursor"] > 0:
+                        first_frame_ready = True
+                        break
+                    if state.endswith("ENDED"):
+                        raise RuntimeError("P0 media ended before readiness was confirmed")
+                    await asyncio.sleep(0.1)
+                if not first_frame_ready and not self.p0_skip_requested.is_set():
+                    raise RuntimeError("P0 overlay did not become ready before startup timeout")
+                if not self.p0_skip_requested.is_set():
+                    await base.set_muted(True)
+                    base_muted = True
+                    await overlay.set_visible(self.p0_scene, True)
+                    await overlay.set_muted(False)
+                    await self.broadcast({"type": "p0_overlay_started", "item": item})
+                    while not self.p0_skip_requested.is_set():
+                        media = await overlay.status()
+                        state = media["state"].upper()
+                        if state.endswith("ERROR"):
+                            raise RuntimeError(f"OBS reported P0 media error for {item['path']}")
+                        if state.endswith("ENDED") or state.endswith("STOPPED"):
+                            break
+                        await asyncio.sleep(0.2)
+                else:
+                    await overlay.stop()
+                await self.broadcast({"type": "p0_overlay_finished", "item": item})
+            except asyncio.CancelledError:
+                remove_item = False
+                raise
+            except Exception as exc:
+                self.last_error = str(exc)
+                self.last_failed_item = dict(item)
+                LOG.exception("P0 overlay playback failed for %s", item.get("path"))
+                await self.broadcast({"type": "p0_overlay_error", "item": item, "error": self.last_error})
+            finally:
+                try:
+                    await overlay.set_visible(self.p0_scene, False)
+                    await overlay.set_muted(True)
+                    await overlay.stop()
+                except Exception:
+                    LOG.exception("Failed to reset P0 OBS overlay source")
+                if base_muted:
+                    try:
+                        await base.set_muted(False)
+                    except Exception:
+                        LOG.exception("Failed to restore base OBS audio after P0 overlay")
+                if remove_item and not queue.empty():
+                    try:
+                        queue.get_nowait()
+                        queue.task_done()
+                    except asyncio.QueueEmpty:
+                        pass
+                self.p0_current = None
+                self.p0_skip_requested.clear()
+                self.persist_runtime()
+
     async def run(self) -> None:
         while True:
             item = None
@@ -441,7 +552,8 @@ class Playback:
                 else:
                     self.status = "idle"
                     self.wakeup.clear()
-                    if any(not q.empty() for q in self.queues.values()):
+                    active_priorities = range(1, 4) if OBS_P0_MODE == "overlay" else range(4)
+                    if any(not self.queues[p].empty() for p in active_priorities):
                         continue
                     await self.broadcast({"type": "playback_idle"})
                     await self.wakeup.wait()
@@ -732,14 +844,20 @@ async def lifespan(app: FastAPI):
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
     playback.restore_runtime()
     playback.task = asyncio.create_task(playback.run())
+    if playback.p0_player:
+        playback.p0_task = asyncio.create_task(playback.run_p0_overlay())
     yield
-    if playback.task:
-        playback.task.cancel()
+    tasks = [task for task in (playback.task, playback.p0_task) if task]
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
         try:
-            await playback.task
+            await task
         except asyncio.CancelledError:
             pass
     playback.persist_runtime()
+    if playback.p0_player:
+        await playback.p0_player.close()
     if playback.player:
         await playback.player.close()
 
@@ -759,7 +877,7 @@ def health():
 
 def asset_is_in_playback(asset_id: str) -> bool:
     """Protect assets referenced by active, queued, or interrupted playback work."""
-    candidates = [playback.current, *playback.queue_snapshot(), *playback.resume_stack]
+    candidates = [playback.current, playback.p0_current, *playback.queue_snapshot(), *playback.resume_stack]
     if any(item and item.get("asset_id") == asset_id for item in candidates):
         return True
     with db() as c:
@@ -1099,7 +1217,8 @@ def playback_status():
             "engine": "obs" if playback.player else "scheduler-simulation",
             "obs_connected": playback.obs_connected,
             "obs_status": playback.last_obs_status,
-            "last_error": playback.last_error, "can_retry": playback.last_failed_item is not None}
+            "last_error": playback.last_error, "can_retry": playback.last_failed_item is not None,
+            "p0_mode": OBS_P0_MODE, "p0_current": playback.p0_current}
 
 
 @app.post("/api/playback/queue/{asset_id}")
