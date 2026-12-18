@@ -4,6 +4,7 @@ import asyncio
 import json
 import hashlib
 import logging
+import mimetypes
 import os
 import sqlite3
 import time
@@ -12,7 +13,8 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -147,6 +149,33 @@ def media_path(value: str) -> Path:
         raise HTTPException(400, "Unsupported video format")
     return resolved
 
+
+
+
+def parse_byte_range(value: str | None, file_size: int) -> tuple[int, int] | None:
+    """Parse one RFC 7233 byte range; return inclusive start/end or None."""
+    if not value:
+        return None
+    if not value.startswith("bytes=") or "," in value or file_size <= 0:
+        raise ValueError("Unsupported or invalid byte range")
+    spec = value[6:].strip()
+    if "-" not in spec:
+        raise ValueError("Invalid byte range")
+    first, last = spec.split("-", 1)
+    try:
+        if not first:
+            suffix = int(last)
+            if suffix <= 0:
+                raise ValueError
+            start, end = max(0, file_size - suffix), file_size - 1
+        else:
+            start = int(first)
+            end = int(last) if last else file_size - 1
+    except ValueError:
+        raise ValueError("Invalid byte range") from None
+    if start < 0 or start >= file_size or end < start:
+        raise ValueError("Byte range is outside the media file")
+    return start, min(end, file_size - 1)
 
 class AssetIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -995,6 +1024,53 @@ def asset_is_in_playback(asset_id: str) -> bool:
 def assets(asset_type: str | None = None, include_disabled: bool = False):
     return [dict(r) | {"tags": json.loads(r["tags"])}
             for r in list_assets(asset_type, include_disabled=include_disabled)]
+
+
+
+
+@app.get("/api/assets/{asset_id}/stream")
+def stream_asset(asset_id: str, request: Request):
+    """Stream an indexed local video with single-range HTTP support for HTML5 video."""
+    with db() as c:
+        row = c.execute("SELECT path FROM assets WHERE id=?", (asset_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Asset not found")
+    path = media_path(row["path"])
+    file_size = path.stat().st_size
+    if file_size <= 0:
+        raise HTTPException(416, "Media file is empty", headers={"Content-Range": "bytes */0"})
+    range_header = request.headers.get("range")
+    try:
+        byte_range = parse_byte_range(range_header, file_size)
+    except ValueError as exc:
+        raise HTTPException(416, str(exc), headers={"Content-Range": f"bytes */{file_size}"})
+    start, end = byte_range if byte_range is not None else (0, file_size - 1)
+    length = end - start + 1
+
+    def chunks():
+        with path.open("rb") as media:
+            media.seek(start)
+            remaining = length
+            while remaining:
+                chunk = media.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(length),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'inline; filename="{path.name.replace(chr(34), "")}"',
+    }
+    status_code = 200
+    if byte_range is not None:
+        status_code = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return StreamingResponse(chunks(), status_code=status_code, media_type=media_type, headers=headers)
 
 
 @app.post("/api/assets", status_code=201)

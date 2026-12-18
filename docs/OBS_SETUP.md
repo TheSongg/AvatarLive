@@ -104,3 +104,7 @@ The worker waits for OBS to report P0 as PLAYING with a positive media cursor be
 - Resume position accuracy depends on the media format, OBS decoder, and keyframe/seek behavior.
 - Default mode controls one OBS Media Source. Optional P0 overlay mode uses two sources and simple audio muting; it does not implement crossfades, multi-scene routing, independent audio buses, or multi-room playback.
 - Actual playback must be verified on the target OBS host before using the system for a production livestream.
+
+## 浏览器预览
+
+AvatarLive Dashboard 提供独立的静音 HTML5 视频预览，读取当前调度素材的本地文件，通过 AvatarLive HTTP Range 接口传输；这不是 OBS 截图或 OBS 节目画面捕获。OBS 仍独立播放素材并负责正式直播推流。

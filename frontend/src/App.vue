@@ -1,10 +1,46 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { locale, setLocale, t } from './i18n'
 
 const api = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 const assets = ref<any[]>([])
 const state = ref<any>({ status: 'connecting', queue: [], history: [] })
+const basePreview = ref<HTMLVideoElement | null>(null)
+const p0Preview = ref<HTMLVideoElement | null>(null)
+const streamUrl = (assetId: string) => api + '/api/assets/' + encodeURIComponent(assetId) + '/stream'
+function syncPreview(event: Event, cursor = 0, paused = false) {
+  const video = event.target as HTMLVideoElement
+  if (Number.isFinite(cursor) && cursor > 0 && Math.abs(video.currentTime - cursor) > 0.75) {
+    video.currentTime = Math.min(cursor, Math.max(0, video.duration || cursor))
+  }
+  if (paused) video.pause()
+  else void video.play().catch(() => { /* muted autoplay may still be blocked by browser policy */ })
+}
+watch(() => state.value.current?.id, async () => {
+  await nextTick()
+  const video = basePreview.value
+  if (!video) return
+  const cursor = Number(state.value.current_cursor || 0)
+  if (cursor > 0 && Number.isFinite(cursor)) video.currentTime = cursor
+  if (state.value.paused) video.pause()
+  else void video.play().catch(() => {})
+})
+watch(() => state.value.p0_current?.id, async () => {
+  await nextTick()
+  const video = p0Preview.value
+  if (video) void video.play().catch(() => {})
+})
+watch(() => [state.value.paused, state.value.current_cursor], ([paused, cursor]) => {
+  const video = basePreview.value
+  if (!video) return
+  if (paused) video.pause()
+  else {
+    const target = Number(cursor || 0)
+    if (target > 0 && Math.abs(video.currentTime - target) > 1.5) video.currentTime = target
+    void video.play().catch(() => {})
+  }
+})
+
 const events = ref<any[]>([])
 const auditEvents = ref<any[]>([])
 const auditDecision = ref('')
@@ -305,6 +341,46 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
     <div class="notice"><strong>{{ t('Pre-produced media only.') }}</strong> {{ t('This release plays existing digital-human video files. It does not generate video in real time.') }}</div>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="state.last_error" class="error">{{ t('Player error:') }} {{ state.last_error }}</p>
+    <section class="preview-layout">
+      <article class="panel preview-panel">
+        <div class="panel-head">
+          <div><h2>{{ t('Browser video preview') }}</h2><small>{{ t('Preview of the pre-produced clip selected by the playback scheduler') }}</small></div>
+          <span class="preview-state">{{ state.current ? (state.paused ? t('Paused') : t('Playing')) : t('Waiting for video') }}</span>
+        </div>
+        <div class="preview-screen">
+          <video
+            v-if="state.current?.asset_id"
+            ref="basePreview"
+            :key="state.current.id"
+            :src="streamUrl(state.current.asset_id)"
+            autoplay muted playsinline
+            @loadedmetadata="syncPreview($event, state.current_cursor, state.paused)"
+          ></video>
+          <video
+            v-if="state.p0_current?.asset_id"
+            ref="p0Preview"
+            class="p0-preview-video"
+            :key="'p0-' + state.p0_current.id"
+            :src="streamUrl(state.p0_current.asset_id)"
+            autoplay muted playsinline
+          ></video>
+          <div v-if="!state.current" class="preview-empty">
+            <b>{{ t('No video is currently scheduled') }}</b>
+            <span>{{ t('The preview will start automatically when a clip enters playback.') }}</span>
+          </div>
+          <span v-if="state.p0_current" class="preview-p0-label">{{ t('P0 priority interruption') }}</span>
+        </div>
+        <div class="preview-footnote">{{ t('Browser preview is muted. OBS remains the official live output and handles broadcast audio.') }}</div>
+      </article>
+      <aside class="panel preview-details">
+        <h2>{{ t('Current clip') }}</h2>
+        <div class="preview-detail"><small>{{ t('Title') }}</small><b>{{ state.p0_current?.title || state.current?.title || '—' }}</b></div>
+        <div class="preview-detail"><small>{{ t('Playback source') }}</small><b>{{ state.engine === 'obs' ? 'OBS + browser preview' : t('Browser preview / simulation') }}</b></div>
+        <div class="preview-detail"><small>{{ t('Priority') }}</small><b>{{ state.p0_current ? 'P0' : state.current ? 'P' + state.current.priority : '—' }}</b></div>
+        <div class="preview-detail"><small>{{ t('Queue') }}</small><b>{{ (state.queue || []).length }} {{ t('videos waiting') }}</b></div>
+        <div class="preview-detail"><small>{{ t('Preview transport') }}</small><b>HTTP Range</b></div>
+      </aside>
+    </section>
     <section class="stats">
       <article><span>{{ t('Playback') }}</span><b>{{ state.status || '—' }}</b></article>
       <article><span>{{ t('Player engine') }}</span><b>{{ state.engine === 'obs' ? 'OBS' : 'Simulation' }}</b></article>

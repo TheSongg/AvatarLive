@@ -130,6 +130,11 @@ python scripts/send_demo_event.py --type fan_club_join --membership-kind fan_clu
 
 默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启动时系统会自动读取 OBS 画布分辨率并放大、居中播放源，默认 `OBS_VIDEO_FIT_MODE=fit`，完整显示画面且不拉伸；设置为 `fill` 可铺满画布但可能裁切边缘。可通过 `OBS_SCENE` 指定场景，留空则使用当前节目场景。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。
 
+
+## 浏览器视频预览
+
+后台提供静音 HTML5 视频预览，播放调度器当前选中的预制素材。浏览器通过 `GET /api/assets/{asset_id}/stream` 读取索引视频，接口支持单段 HTTP Byte Range（`206 Partial Content`），用于视频分段读取和定位。WebSocket 仅传输播放控制与状态，不转发视频字节。OBS 独立读取同一份宿主机可访问的素材文件，继续承担正式直播输出。
+
 ## AI 弹幕意图识别
 
 当前版本提供可选的 OpenAI Chat Completions 兼容 LLM 意图识别。开启后，`chat` 弹幕会结合素材库标题、分类和标签识别点歌、问候、感谢、提问、夸赞、情绪和普通互动，并由模型从候选预制视频中选择素材。只有模型返回的素材 ID 确实存在、已启用且置信度达到阈值时才会入队；低置信度、无匹配或接口异常均不会随机播放。点歌意图使用 P1，并沿用点歌冷却机制。LLM 生成的 `response_text` 只用于后台审计展示，不会生成语音或视频。系统还会按平台和观众隔离保存最近最多 6 轮短期对话上下文，用于理解“刚才那首”“再来一个”等追问；没有稳定观众 ID/昵称时不启用上下文。观众标识在上下文表中以 SHA-256 哈希保存。上下文默认 30 分钟不活跃后过期，单个观众最多保留 6 轮；历史记录最多保留 30 天。

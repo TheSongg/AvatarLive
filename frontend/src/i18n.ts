@@ -7,6 +7,7 @@ export const locale = ref<Locale>(saved === 'en' ? 'en' : 'zh-CN')
 
 const zh: Record<string, string> = {
   'LIVE OPERATIONS':'直播运营控制台',
+  'Browser video preview':'浏览器视频预览','Preview of the pre-produced clip selected by the playback scheduler':'预览播放调度器当前选中的预制视频','Paused':'已暂停','Playing':'播放中','Waiting for video':'等待视频','No video is currently scheduled':'当前没有正在播放的视频','The preview will start automatically when a clip enters playback.':'当视频进入播放队列并开始播放时，预览会自动启动。','Browser preview is muted. OBS remains the official live output and handles broadcast audio.':'浏览器预览默认静音。OBS 仍负责正式直播画面和直播音频。','Current clip':'当前视频','Title':'名称','Playback source':'播放来源','Browser preview / simulation':'浏览器预览 / 模拟模式','Priority':'优先级','Preview transport':'预览传输','P0 priority interruption':'P0 高优先级插播',
   'AI-powered digital human live streaming automation':'AI 数字人直播自动化系统',
   'Backend connected':'后端已连接','Disconnected':'连接断开',
   'Pre-produced media only.':'仅播放预制视频。','This release plays existing digital-human video files. It does not generate video in real time.':'当前版本只播放已制作好的数字人视频文件，不进行实时视频生成。',
