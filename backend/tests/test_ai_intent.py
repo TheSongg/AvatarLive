@@ -1,6 +1,6 @@
 import unittest
 
-from app.ai_intent import normalize_decision
+from app.ai_intent import normalize_decision, normalize_history
 
 
 class AIIntentNormalizationTests(unittest.TestCase):
@@ -26,6 +26,18 @@ class AIIntentNormalizationTests(unittest.TestCase):
             {"asset-1"}, 0.72,
         )
         self.assertIsNone(result["asset_id"])
+
+    def test_history_keeps_only_safe_roles_and_bounded_content(self):
+        history = normalize_history([
+            {"role": "system", "content": "must be removed"},
+            {"role": "user", "content": "上一首歌"},
+            {"role": "assistant", "content": "已识别为点歌"},
+            {"role": "tool", "content": "must be removed"},
+            {"role": "user", "content": "x" * 1500},
+        ])
+        self.assertEqual([item["role"] for item in history],
+                         ["user", "assistant", "user"])
+        self.assertEqual(len(history[-1]["content"]), 1200)
 
     def test_rejects_unknown_intent(self):
         result = normalize_decision(

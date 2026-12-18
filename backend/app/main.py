@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import hashlib
 import logging
 import os
 import sqlite3
@@ -75,6 +76,11 @@ def init_db() -> None:
                 c.execute(f"ALTER TABLE assets ADD COLUMN {name} {sql_type}")
         c.execute("""CREATE TABLE IF NOT EXISTS seen_events (
             event_id TEXT PRIMARY KEY, created_at REAL NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS ai_conversation_history (
+            platform TEXT NOT NULL, user_key TEXT NOT NULL, role TEXT NOT NULL,
+            content TEXT NOT NULL, created_at REAL NOT NULL)""")
+        c.execute("""CREATE INDEX IF NOT EXISTS idx_ai_conversation_user
+            ON ai_conversation_history(platform,user_key,created_at DESC)""")
         c.execute("""CREATE TABLE IF NOT EXISTS event_audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
             platform TEXT NOT NULL, event_type TEXT NOT NULL, user_id TEXT,
@@ -199,6 +205,53 @@ class QueueItem(BaseModel):
     source_event: str | None = None
     created_at: float
     duration: float | None = None
+
+
+def ai_conversation_identity(event: LiveEvent) -> tuple[str, str] | None:
+    identity = event.user_id or (f"name:{event.user_name.strip().casefold()}" if event.user_name else None)
+    if not identity:
+        return None
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return event.platform[:80], digest
+
+
+def load_ai_conversation(c: sqlite3.Connection, identity: tuple[str, str] | None) -> list[dict[str, str]]:
+    if identity is None:
+        return []
+    rows = c.execute(
+        """SELECT role,content FROM ai_conversation_history
+           WHERE platform=? AND user_key=? ORDER BY created_at DESC LIMIT 12""",
+        identity,
+    ).fetchall()
+    return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+
+def save_ai_conversation(c: sqlite3.Connection, identity: tuple[str, str] | None,
+                         comment: str, decision: dict[str, Any]) -> None:
+    if identity is None:
+        return
+    summary = {
+        "intent": decision.get("intent", "ignore"),
+        "response_text": decision.get("response_text", ""),
+        "selected_asset_id": decision.get("asset_id"),
+        "reason": decision.get("reason", ""),
+    }
+    now = time.time()
+    c.executemany(
+        """INSERT INTO ai_conversation_history(platform,user_key,role,content,created_at)
+           VALUES (?,?,?,?,?)""",
+        [
+            (identity[0], identity[1], "user", comment[:2000], now),
+            (identity[0], identity[1], "assistant",
+             json.dumps(summary, ensure_ascii=False), now + 0.000001),
+        ],
+    )
+    c.execute(
+        """DELETE FROM ai_conversation_history WHERE platform=? AND user_key=?
+           AND rowid NOT IN (SELECT rowid FROM ai_conversation_history
+             WHERE platform=? AND user_key=? ORDER BY created_at DESC LIMIT 12)""",
+        (identity[0], identity[1], identity[0], identity[1]),
+    )
 
 
 def normalize_song_key(value: str) -> str:
@@ -1060,6 +1113,8 @@ async def ingest_event(event: LiveEvent):
     now = time.time()
     ai_decision: dict[str, Any] | None = None
     ai_error: str | None = None
+    ai_identity = ai_conversation_identity(event)
+    ai_history: list[dict[str, str]] = []
     if event.event_type == "chat" and ai_intent_enabled():
         with db() as c:
             already_seen = c.execute(
@@ -1069,12 +1124,13 @@ async def ingest_event(event: LiveEvent):
             if already_seen:
                 ai_decision = None
             else:
+                ai_history = load_ai_conversation(c, ai_identity)
                 candidates = [
                     {"id": row["id"], "title": row["title"], "asset_type": row["asset_type"],
                      "tags": json.loads(row["tags"])}
                     for row in list_assets() if row["asset_type"] != "standby"
                 ]
-                ai_decision = await classify_comment(event.text, candidates)
+                ai_decision = await classify_comment(event.text, candidates, ai_history)
         except Exception as exc:
             ai_error = str(exc)[:500]
             LOG.warning("AI intent classification failed: %s", ai_error)
@@ -1107,6 +1163,8 @@ async def ingest_event(event: LiveEvent):
                           "reason": "AI intent service failed"}
                 decision_done = True
             else:
+                if event.event_type == "chat" and ai_intent_enabled() and ai_decision is not None:
+                    save_ai_conversation(c, ai_identity, event.text, ai_decision)
                 rule = resolve_event_rule(event)
                 if event.event_type == "chat" and ai_intent_enabled():
                     selected_id = (ai_decision or {}).get("asset_id")

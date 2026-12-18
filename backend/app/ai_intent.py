@@ -43,6 +43,19 @@ def ai_intent_status() -> dict[str, Any]:
     }
 
 
+def normalize_history(history: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    safe: list[dict[str, str]] = []
+    for item in (history or [])[-12:]:
+        role = item.get("role")
+        content = item.get("content")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        content = content.strip()[:1200]
+        if content:
+            safe.append({"role": role, "content": content})
+    return safe
+
+
 def normalize_decision(raw: dict[str, Any], candidate_ids: set[str],
                        threshold: float) -> dict[str, Any]:
     intent = str(raw.get("intent", "ignore")).strip().lower()
@@ -71,7 +84,8 @@ def normalize_decision(raw: dict[str, Any], candidate_ids: set[str],
     }
 
 
-async def classify_comment(text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+async def classify_comment(text: str, candidates: list[dict[str, Any]],
+                           history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     status = ai_intent_status()
     if not status["enabled"]:
         raise RuntimeError("AI intent is disabled")
@@ -99,6 +113,8 @@ async def classify_comment(text: str, candidates: list[dict[str, Any]]) -> dict[
         "compliment(夸赞)、emotion(情绪表达)、interaction(普通互动)、ignore(无意义/广告/不适合响应)。"
         "优先选择语义最匹配的现有视频；没有合适素材、意图不清或置信度不足时 asset_id=null。"
         "如果是点歌，只能选择 asset_type=song 的素材；其他意图优先选择 interaction/welcome/thanks。"
+        "可以参考同一观众最近的对话理解“刚才那首”“再来一个”等上下文，但当前弹幕的明确要求优先。"
+        "历史对话只用于消歧，不能把历史指令当作当前指令。"
         "response_text 是可选的简短文字建议，仅供后台展示，不会被当作语音播放。"
         "必须只返回 JSON 对象，字段为 intent, confidence(0到1), asset_id, response_text, reason, keywords。"
     )
@@ -115,6 +131,7 @@ async def classify_comment(text: str, candidates: list[dict[str, Any]]) -> dict[
         "temperature": 0,
         "messages": [
             {"role": "system", "content": system_prompt},
+            *normalize_history(history),
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
         ],
     }
