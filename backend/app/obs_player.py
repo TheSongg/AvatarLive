@@ -31,13 +31,31 @@ class ObsMediaPlayer:
             )
         return self._client
 
+    def _discard_client(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            disconnect = getattr(client, "disconnect", None)
+            if disconnect:
+                try:
+                    disconnect()
+                except Exception:
+                    pass
+
     def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        client = self._connect()
-        try:
-            return getattr(client, method)(*args, **kwargs)
-        except Exception:
-            self._client = None
-            raise
+        # A broken websocket can leave ReqClient cached. Reconnect and retry
+        # once so transient OBS restarts/network blips do not fail a clip.
+        last_error: Exception | None = None
+        for attempt in range(2):
+            client = self._connect()
+            try:
+                return getattr(client, method)(*args, **kwargs)
+            except Exception as exc:
+                last_error = exc
+                self._discard_client()
+                if attempt == 1:
+                    raise
+        assert last_error is not None
+        raise last_error
 
     async def _invoke(self, method: str, *args: Any, **kwargs: Any) -> Any:
         async with self._lock:
