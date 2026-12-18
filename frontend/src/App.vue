@@ -85,7 +85,7 @@ const queuedDuration = computed(() =>
 function decisionLabel(value: string) {
   const labels: Record<string, string> = {
     queued: 'Queued', unmatched: 'Unmatched', rate_limited: 'Rate limited',
-    rejected: 'Rejected', duplicate: 'Duplicate'
+    rejected: 'Rejected', duplicate: 'Duplicate', ai_error: 'AI error'
   }
   return t(labels[value] || value)
 }
@@ -448,6 +448,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
             <option value="rate_limited">{{ t('Rate limited') }}</option>
             <option value="rejected">{{ t('Rejected') }}</option>
             <option value="duplicate">{{ t('Duplicate') }}</option>
+            <option value="ai_error">{{ t('AI error') }}</option>
           </select>
           <button @click="loadAudit">{{ t('Refresh history') }}</button>
         </div>

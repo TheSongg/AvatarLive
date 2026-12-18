@@ -25,7 +25,7 @@ const zh: Record<string, string> = {
   'P0 · Highest':'P0 · 最高','P1':'P1','P2':'P2','P3 · Lowest':'P3 · 最低','Required asset tags':'素材必需标签','rocket, premium':'rocket, premium','Rule order':'规则顺序','Save changes':'保存修改','Reset':'重置',
   'Live event feed':'实时事件流','Normalized events and playback notifications':'标准化事件和播放通知','System event':'系统事件','Waiting for events':'等待事件',
   'Event audit history':'事件审计历史','Persistent event decisions from SQLite':'来自 SQLite 的持久化事件处理记录','All decisions':'所有处理结果',
-  'Queued':'已入队','Unmatched':'未匹配','Rate limited':'触发频率限制','Rejected':'已拒绝','Duplicate':'重复事件',
+  'Queued':'已入队','Unmatched':'未匹配','Rate limited':'触发频率限制','Rejected':'已拒绝','Duplicate':'重复事件','AI error':'AI 服务异常',
   'Refresh history':'刷新历史','Unknown user':'未知用户','Event key:':'事件标识：','No audit records':'暂无审计记录','Could not load event history':'无法加载事件历史',
   'Local-first':'本地优先','Pre-produced media playback':'预制视频播放',
   'Backend unavailable. Check API URL and backend status.':'后端不可用，请检查 API 地址和后端状态。',
