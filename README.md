@@ -88,7 +88,7 @@ Requirements: Docker Engine and Docker Compose.
    docker compose up --build -d
    ```
 
-4. Open the dashboard at `http://127.0.0.1:5173`.
+4. Open the dashboard at `http://127.0.0.1:8999`.
 5. Index files:
 
    ```bash

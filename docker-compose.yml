@@ -40,6 +40,6 @@ services:
     container_name: avatarlive-dashboard
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-5173}:80"
+      - "127.0.0.1:${DASHBOARD_PORT:-8999}:80"
     depends_on:
       - avatarlive
