@@ -12,7 +12,7 @@ const zh: Record<string, string> = {
   'Pre-produced media only.':'仅播放预制视频。','This release plays existing digital-human video files. It does not generate video in real time.':'当前版本只播放已制作好的数字人视频文件，不进行实时视频生成。',
   'Player error:':'播放器错误：','Playback':'播放状态','Player engine':'播放引擎','Simulation':'模拟模式','Media assets':'媒体素材','Queued items':'队列项目','Recent events':'最近事件',
   'Now playing':'正在播放','Current playback state':'当前播放状态','Refresh':'刷新','No active clip':'当前没有播放内容','Pause':'暂停','Resume':'继续播放','Skip current':'跳过当前','Clear queue':'清空队列','Retry failed':'重试失败项',
-  'Playback queue':'播放队列','Queue is empty':'队列为空','Media library':'媒体库','Pre-produced digital-human clips':'预制数字人视频片段','Scan media':'扫描媒体','Scan complete:':'扫描完成：','checked':'已检查','added':'已加入','invalid':'无效文件',
+  'Playback queue':'待播放视频队列','Queue is empty':'队列为空','videos waiting':'个视频待播放','Total duration':'预计总时长','Media library':'媒体库','Pre-produced digital-human clips':'预制数字人视频片段','Scan media':'扫描媒体','Scan complete:':'扫描完成：','checked':'已检查','added':'已加入','invalid':'无效文件',
   'duration unknown':'时长未知','codec unknown':'编码未知','audio:':'音频：','no audio stream':'无音频流','Queue':'加入队列',
   'No media indexed. Put files in the media folders, then scan.':'尚未建立媒体索引。请将视频放入媒体目录后扫描。',
   'Event rules':'事件规则','Map live events to pre-produced clips and playback priority':'将直播事件映射到预制视频和播放优先级','New rule':'新建规则',

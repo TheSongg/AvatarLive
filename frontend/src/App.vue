@@ -57,6 +57,28 @@ async function loadAudit() {
 function formatTimestamp(value: number) {
   return new Date(value * 1000).toLocaleString(locale.value === 'zh-CN' ? 'zh-CN' : 'en-AU')
 }
+
+function assetTypeLabel(value: string) {
+  const labels: Record<string, string> = {
+    song: 'Song', welcome: 'Welcome', thanks: 'Thanks',
+    interaction: 'Interaction', standby: 'Standby', other: 'Other'
+  }
+  return t(labels[value] || value)
+}
+
+function formatDuration(value: number | null | undefined) {
+  const seconds = Math.max(0, Math.floor(Number(value) || 0))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const remainder = seconds % 60
+  return hours > 0
+    ? [hours, minutes, remainder].map(part => String(part).padStart(2, '0')).join(':')
+    : [minutes, remainder].map(part => String(part).padStart(2, '0')).join(':')
+}
+
+const queuedDuration = computed(() =>
+  (state.value.queue || []).reduce((total: number, item: any) => total + (Number(item.duration) || 0), 0)
+)
 function decisionLabel(value: string) {
   const labels: Record<string, string> = {
     queued: 'Queued', unmatched: 'Unmatched', rate_limited: 'Rate limited',
@@ -299,9 +321,24 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
           <button :disabled="busy || !state.queue?.length" @click="action('/api/playback/queue', 'DELETE')">{{ t('Clear queue') }}</button>
           <button :disabled="busy || !state.can_retry" @click="action('/api/playback/retry')">{{ t('Retry failed') }}</button>
         </div>
-        <h3>{{ t('Playback queue') }}</h3>
-        <div v-for="(item, i) in state.queue || []" :key="item.id" class="list-row"><span class="number">{{ i + 1 }}</span><div><b>{{ item.title }}</b><small>{{ item.asset_type }} · P{{ item.priority }}</small></div></div>
-        <div v-if="!state.queue?.length" class="empty">{{ t('Queue is empty') }}</div>
+        <div class="queue-heading">
+          <div>
+            <h3>{{ t('Playback queue') }}</h3>
+            <small>{{ (state.queue || []).length }} {{ t('videos waiting') }} · {{ t('Total duration') }} {{ formatDuration(queuedDuration) }}</small>
+          </div>
+          <span class="queue-count">{{ (state.queue || []).length }}</span>
+        </div>
+        <ol v-if="state.queue?.length" class="pending-queue">
+          <li v-for="(item, i) in state.queue" :key="item.id" class="pending-item">
+            <span class="number">{{ i + 1 }}</span>
+            <div class="pending-info">
+              <b>{{ item.title }}</b>
+              <small>{{ assetTypeLabel(item.asset_type) }} · P{{ item.priority }} · {{ formatDuration(item.duration) }}</small>
+            </div>
+            <span class="pending-duration">{{ formatDuration(item.duration) }}</span>
+          </li>
+        </ol>
+        <div v-else class="empty queue-empty">{{ t('Queue is empty') }}</div>
       </article>
       <article class="panel">
         <div class="panel-head"><div><h2>{{ t('Media library') }}</h2><small>{{ t('Pre-produced digital-human clips') }}</small></div><button class="primary" @click="scan">{{ t('Scan media') }}</button></div>
