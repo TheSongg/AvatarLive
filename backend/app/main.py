@@ -54,6 +54,15 @@ def init_db() -> None:
                 c.execute(f"ALTER TABLE assets ADD COLUMN {name} {sql_type}")
         c.execute("""CREATE TABLE IF NOT EXISTS seen_events (
             event_id TEXT PRIMARY KEY, created_at REAL NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS playback_queue (
+            id TEXT PRIMARY KEY, priority INTEGER NOT NULL, sequence INTEGER NOT NULL,
+            item_json TEXT NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS playback_resume (
+            id TEXT PRIMARY KEY, stack_order INTEGER NOT NULL, item_json TEXT NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS playback_runtime (
+            id INTEGER PRIMARY KEY CHECK (id=1), current_item_json TEXT,
+            current_cursor REAL NOT NULL DEFAULT 0, sequence INTEGER NOT NULL DEFAULT 0,
+            updated_at REAL NOT NULL)""")
 
 
 def media_path(value: str) -> Path:
@@ -109,6 +118,8 @@ class Playback:
     def __init__(self) -> None:
         self.queues: dict[int, asyncio.PriorityQueue] = {i: asyncio.PriorityQueue() for i in range(4)}
         self.current: dict[str, Any] | None = None
+        self.current_cursor = 0.0
+        self.resume_stack: list[dict[str, Any]] = []
         self.history: list[dict[str, Any]] = []
         self.status = "idle"
         self.sequence = 0
@@ -137,9 +148,88 @@ class Playback:
         for ws in stale:
             self.clients.discard(ws)
 
+    def persist_runtime(self) -> None:
+        """Atomically persist pending work, interrupted clips, and the active cursor."""
+        with db() as c:
+            c.execute("DELETE FROM playback_queue")
+            c.execute("DELETE FROM playback_resume")
+            for priority, queue in self.queues.items():
+                for sequence, item in list(queue._queue):
+                    c.execute(
+                        "INSERT INTO playback_queue (id,priority,sequence,item_json) VALUES (?,?,?,?)",
+                        (item["id"], priority, sequence, json.dumps(item, ensure_ascii=False)),
+                    )
+            for index, item in enumerate(self.resume_stack):
+                c.execute(
+                    "INSERT INTO playback_resume (id,stack_order,item_json) VALUES (?,?,?)",
+                    (item["id"], index, json.dumps(item, ensure_ascii=False)),
+                )
+            c.execute(
+                """INSERT INTO playback_runtime
+                   (id,current_item_json,current_cursor,sequence,updated_at)
+                   VALUES (1,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     current_item_json=excluded.current_item_json,
+                     current_cursor=excluded.current_cursor,
+                     sequence=excluded.sequence, updated_at=excluded.updated_at""",
+                (json.dumps(self.current, ensure_ascii=False) if self.current else None,
+                 max(0.0, self.current_cursor), self.sequence, time.time()),
+            )
+
+    def restore_runtime(self) -> dict[str, int]:
+        """Restore durable work after process restart; active clips resume from last checkpoint."""
+        restored_queue = restored_resume = 0
+        with db() as c:
+            rows = c.execute(
+                "SELECT priority,sequence,item_json FROM playback_queue ORDER BY priority,sequence"
+            ).fetchall()
+            resume_rows = c.execute(
+                "SELECT item_json FROM playback_resume ORDER BY stack_order"
+            ).fetchall()
+            runtime = c.execute("SELECT * FROM playback_runtime WHERE id=1").fetchone()
+        max_sequence = 0
+        for row in rows:
+            item = json.loads(row["item_json"])
+            if not Path(item.get("path", "")).is_file():
+                LOG.warning("Dropping queued media missing during recovery: %s", item.get("path"))
+                continue
+            sequence = int(row["sequence"])
+            max_sequence = max(max_sequence, sequence)
+            self.queues[int(row["priority"])].put_nowait((sequence, item))
+            restored_queue += 1
+        for row in resume_rows:
+            item = json.loads(row["item_json"])
+            if not Path(item.get("path", "")).is_file():
+                LOG.warning("Dropping interrupted media missing during recovery: %s", item.get("path"))
+                continue
+            self.resume_stack.append(item)
+            restored_resume += 1
+        if runtime:
+            self.sequence = max(max_sequence, int(runtime["sequence"] or 0))
+            active_json = runtime["current_item_json"]
+            if active_json:
+                item = json.loads(active_json)
+                if Path(item.get("path", "")).is_file():
+                    item["_resume_cursor"] = max(0.0, float(runtime["current_cursor"] or 0))
+                    self.resume_stack.append(item)
+                    restored_resume += 1
+                else:
+                    LOG.warning("Dropping active media missing during recovery: %s", item.get("path"))
+        else:
+            self.sequence = max_sequence
+        # The process may have died while OBS was playing or paused. Never restore
+        # the paused flag: issue a fresh play request from the durable cursor.
+        self.current = None
+        self.current_cursor = 0.0
+        self.paused = False
+        self.persist_runtime()
+        LOG.info("Playback recovery restored queue=%s resume=%s", restored_queue, restored_resume)
+        return {"queued": restored_queue, "resume": restored_resume}
+
     async def enqueue(self, item: QueueItem) -> None:
         self.sequence += 1
         await self.queues[item.priority].put((self.sequence, item.model_dump()))
+        self.persist_runtime()
         self.wakeup.set()
         await self.broadcast({"type": "queue_updated", "item": item.model_dump()})
 
@@ -169,6 +259,7 @@ class Playback:
             if self.player:
                 await self.player.pause()
             self.status = "paused"
+            self.persist_runtime()
             await self.broadcast({"type": "playback_paused", "item": self.current})
 
     async def resume(self) -> None:
@@ -178,6 +269,7 @@ class Playback:
             await self.player.resume()
         self.paused = False
         self.status = "playing" if self.current else "idle"
+        self.persist_runtime()
         await self.broadcast({"type": "playback_resumed", "item": self.current})
 
     async def skip(self) -> None:
@@ -185,6 +277,7 @@ class Playback:
             raise HTTPException(409, "There is no active clip to skip")
         self.skip_requested.set()
         self.paused = False
+        self.persist_runtime()
         await self.broadcast({"type": "playback_skip_requested", "item": self.current})
 
     async def clear_queue(self) -> int:
@@ -197,15 +290,15 @@ class Playback:
                     removed += 1
                 except asyncio.QueueEmpty:
                     break
+        self.persist_runtime()
         await self.broadcast({"type": "queue_cleared", "removed": removed})
         return removed
 
     async def run(self) -> None:
-        resume_stack: list[dict[str, Any]] = []
         while True:
             item = None
-            if resume_stack and not self.has_higher_priority(resume_stack[-1]["priority"]):
-                item = resume_stack.pop()
+            if self.resume_stack and not self.has_higher_priority(self.resume_stack[-1]["priority"]):
+                item = self.resume_stack.pop()
             if item is None:
                 item = await self.next_item()
             if item is None:
@@ -222,6 +315,8 @@ class Playback:
                     continue
 
             self.current = item
+            self.current_cursor = float(item.get("_resume_cursor", 0.0))
+            self.persist_runtime()
             self.status = "starting"
             self.last_error = None
             self.last_obs_status = None
@@ -236,6 +331,7 @@ class Playback:
                 if self.player is None:
                     duration = float(item.get("duration") or 30.0)
                     elapsed = float(item.get("_resume_cursor", 0.0))
+                    last_checkpoint = time.monotonic()
                     self.status = "playing"
                     while elapsed < duration:
                         if self.skip_requested.is_set():
@@ -249,7 +345,12 @@ class Playback:
                             break
                         await asyncio.sleep(0.2)
                         elapsed += 0.2
+                        self.current_cursor = elapsed
+                        if time.monotonic() - last_checkpoint >= 2.0:
+                            self.persist_runtime()
+                            last_checkpoint = time.monotonic()
                     cursor = elapsed
+                    self.current_cursor = cursor
                 else:
                     await self.player.play(
                         item["path"],
@@ -260,6 +361,7 @@ class Playback:
                     last_cursor = -1.0
                     last_progress_at = time.monotonic()
                     observed_playing = False
+                    last_checkpoint = time.monotonic()
                     while True:
                         if self.skip_requested.is_set():
                             await self.player.stop()
@@ -271,6 +373,7 @@ class Playback:
                         media = await self.player.status()
                         self.obs_connected = True
                         self.last_obs_status = media
+                        self.current_cursor = max(0.0, float(media.get("cursor", 0.0)))
                         state = media["state"].upper()
                         now = time.monotonic()
                         if state.endswith("PLAYING"):
@@ -320,6 +423,9 @@ class Playback:
                             raise RuntimeError(
                                 f"OBS media cursor stalled for {self.obs_stall_timeout:.0f}s"
                             )
+                        if now - last_checkpoint >= 2.0:
+                            self.persist_runtime()
+                            last_checkpoint = now
                         await asyncio.sleep(0.3)
             except Exception as exc:
                 self.last_error = str(exc)
@@ -334,18 +440,20 @@ class Playback:
 
             if interrupted:
                 item["_resume_cursor"] = cursor
-                resume_stack.append(item)
+                self.resume_stack.append(item)
             elif self.last_error is None and not skipped:
                 self.history.insert(0, item)
                 self.history = self.history[:50]
 
             self.current = None
+            self.current_cursor = 0.0
             self.playback_started_at = None
             self.paused = False
             self.status = "idle"
             self.skip_requested.clear()
             event_type = "playback_interrupted" if interrupted else (
                 "playback_skipped" if skipped else ("playback_error" if self.last_error else "playback_finished"))
+            self.persist_runtime()
             await self.broadcast({"type": event_type, "item": item,
                                   "resume_cursor": cursor if interrupted else None,
                                   "error": self.last_error})
@@ -406,6 +514,7 @@ playback = Playback()
 async def lifespan(app: FastAPI):
     init_db()
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
+    playback.restore_runtime()
     playback.task = asyncio.create_task(playback.run())
     yield
     if playback.task:
@@ -414,6 +523,7 @@ async def lifespan(app: FastAPI):
             await playback.task
         except asyncio.CancelledError:
             pass
+    playback.persist_runtime()
     if playback.player:
         await playback.player.close()
 
