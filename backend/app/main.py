@@ -642,6 +642,7 @@ async def ingest_event(event: LiveEvent):
 @app.get("/api/playback")
 def playback_status():
     return {"status": playback.status, "paused": playback.paused, "current": playback.current,
+            "current_cursor": playback.current_cursor,
             "queue": playback.queue_snapshot(), "history": playback.history,
             "engine": "obs" if playback.player else "scheduler-simulation",
             "obs_connected": playback.obs_connected,
