@@ -121,6 +121,10 @@ class ObsMediaPlayer:
             "duration": max(0.0, float(duration or 0) / 1000.0),
         }
 
+    async def is_muted(self) -> bool:
+        result = await self._invoke("get_input_mute", self.input_name)
+        return bool(getattr(result, "input_muted", False))
+
     async def set_muted(self, muted: bool) -> None:
         await self._invoke("set_input_mute", self.input_name, bool(muted))
 

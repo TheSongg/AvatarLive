@@ -472,6 +472,7 @@ class Playback:
             remove_item = True
             await self.broadcast({"type": "p0_overlay_starting", "item": item})
             base_muted = False
+            base_original_muted: bool | None = None
             try:
                 await overlay.play(item["path"], looping=False)
                 deadline = time.monotonic() + self.obs_start_timeout
@@ -492,11 +493,14 @@ class Playback:
                 if not first_frame_ready and not self.p0_skip_requested.is_set():
                     raise RuntimeError("P0 overlay did not become ready before startup timeout")
                 if not self.p0_skip_requested.is_set():
+                    base_original_muted = await base.is_muted()
                     await base.set_muted(True)
                     base_muted = True
                     await overlay.set_visible(self.p0_scene, True)
                     await overlay.set_muted(False)
                     await self.broadcast({"type": "p0_overlay_started", "item": item})
+                    last_cursor = float(media.get("cursor", 0.0))
+                    last_progress_at = time.monotonic()
                     while not self.p0_skip_requested.is_set():
                         media = await overlay.status()
                         state = media["state"].upper()
@@ -504,6 +508,15 @@ class Playback:
                             raise RuntimeError(f"OBS reported P0 media error for {item['path']}")
                         if state.endswith("ENDED") or state.endswith("STOPPED"):
                             break
+                        now = time.monotonic()
+                        cursor = float(media.get("cursor", 0.0))
+                        if cursor > last_cursor + 0.05:
+                            last_cursor = cursor
+                            last_progress_at = now
+                        elif now - last_progress_at > self.obs_stall_timeout:
+                            raise RuntimeError(
+                                f"P0 overlay media cursor stalled for {self.obs_stall_timeout:.0f}s"
+                            )
                         await asyncio.sleep(0.2)
                 else:
                     await overlay.stop()
@@ -525,9 +538,9 @@ class Playback:
                     LOG.exception("Failed to reset P0 OBS overlay source")
                 if base_muted:
                     try:
-                        await base.set_muted(False)
+                        await base.set_muted(bool(base_original_muted))
                     except Exception:
-                        LOG.exception("Failed to restore base OBS audio after P0 overlay")
+                        LOG.exception("Failed to restore base OBS audio state after P0 overlay")
                 if remove_item and not queue.empty():
                     try:
                         queue.get_nowait()

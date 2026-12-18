@@ -5,11 +5,16 @@ from app import main
 
 
 class FakeBasePlayer:
-    def __init__(self):
+    def __init__(self, initially_muted=False):
         self.mute_calls = []
+        self.muted = initially_muted
+
+    async def is_muted(self):
+        return self.muted
 
     async def set_muted(self, muted):
         self.mute_calls.append(muted)
+        self.muted = muted
 
 
 class FakeOverlayPlayer:
