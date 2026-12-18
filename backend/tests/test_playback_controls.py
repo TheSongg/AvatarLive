@@ -54,6 +54,16 @@ class MediaPathTests(unittest.TestCase):
 
 
 class PlaybackControlTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.original_db = main.DB_PATH
+        main.DB_PATH = Path(self.temp.name) / "playback-controls.db"
+        main.init_db()
+
+    def tearDown(self):
+        main.DB_PATH = self.original_db
+        self.temp.cleanup()
+
     def make_item(self, priority, title):
         return main.QueueItem(
             id=title, asset_id=title, title=title, asset_type="song",
