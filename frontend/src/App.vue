@@ -15,6 +15,8 @@ const busy = ref(false)
 const scanReport = ref<any>(null)
 const rules = ref<any[]>([])
 const editingRuleId = ref<string | null>(null)
+const editingAssetId = ref<string | null>(null)
+const assetForm = ref<any>({ title: '', asset_type: 'interaction', tags: '' })
 const ruleForm = ref<any>({
   name: '', event_type: 'gift', platform: '', conditions: '{}',
   asset_type: 'thanks', asset_tags: '', playback_priority: 0,
@@ -24,7 +26,7 @@ const ruleForm = ref<any>({
 async function refresh() {
   try {
     const [a, s, r, history] = await Promise.all([
-      fetch(api + '/api/assets').then(r => r.json()),
+      fetch(api + '/api/assets?include_disabled=true').then(r => r.json()),
       fetch(api + '/api/playback').then(r => r.json()),
       fetch(api + '/api/event-rules').then(r => r.json()),
       fetch(api + '/api/events?limit=100' + (auditDecision.value ? '&decision=' + encodeURIComponent(auditDecision.value) : '')).then(r => r.json())
@@ -190,6 +192,59 @@ async function toggleRule(rule: any) {
   }
 }
 
+async function saveAsset() {
+  if (!editingAssetId.value || busy.value) return
+  busy.value = true
+  try {
+    const response = await fetch(api + '/api/assets/' + encodeURIComponent(editingAssetId.value), {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: assetForm.value.title, asset_type: assetForm.value.asset_type,
+        tags: assetForm.value.tags.split(',').map((tag: string) => tag.trim()).filter(Boolean)
+      })
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.detail || t('Could not update asset'))
+    resetAsset()
+    await refresh()
+  } catch (e: any) { error.value = e.message }
+  finally { busy.value = false }
+}
+function editAsset(asset: any) {
+  editingAssetId.value = asset.id
+  assetForm.value = { title: asset.title, asset_type: asset.asset_type, tags: (asset.tags || []).join(', ') }
+}
+function resetAsset() {
+  editingAssetId.value = null
+  assetForm.value = { title: '', asset_type: 'interaction', tags: '' }
+}
+async function toggleAsset(asset: any) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const response = await fetch(api + '/api/assets/' + encodeURIComponent(asset.id), {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !asset.enabled })
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.detail || t('Could not update asset'))
+    await refresh()
+  } catch (e: any) { error.value = e.message }
+  finally { busy.value = false }
+}
+async function removeAsset(asset: any) {
+  if (busy.value || !window.confirm(t('Remove asset record') + ' "' + asset.title + '"? ' + t('The video file will be kept.'))) return
+  busy.value = true
+  try {
+    const response = await fetch(api + '/api/assets/' + encodeURIComponent(asset.id), { method: 'DELETE' })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.detail || t('Could not delete asset'))
+    if (editingAssetId.value === asset.id) resetAsset()
+    await refresh()
+  } catch (e: any) { error.value = e.message }
+  finally { busy.value = false }
+}
+
 async function enqueue(id: string) {
   await action('/api/playback/queue/' + id)
 }
@@ -254,12 +309,20 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         <div v-if="scanReport?.skipped?.length" class="scan-errors"><div v-for="failure in scanReport.skipped" :key="failure.path">{{ failure.path }} — {{ failure.reason }}</div></div>
         <div v-for="(items, type) in grouped" :key="type">
           <h3 class="group-title">{{ type }} <span>{{ items.length }}</span></h3>
-          <div v-for="asset in items" :key="asset.id" class="list-row">
-            <div class="asset-icon">▶</div><div class="grow"><b>{{ asset.title }}</b><small>{{ asset.path }}</small><small>{{ asset.width || '—' }}×{{ asset.height || '—' }} · {{ asset.fps || '—' }} fps · {{ asset.duration ? Math.round(asset.duration) + 's' : 'duration unknown' }} · {{ asset.video_codec || 'codec unknown' }} · {{ asset.audio_codec ? 'audio: ' + asset.audio_codec : 'no audio stream' }}</small></div>
-            <button @click="enqueue(asset.id)">{{ t('Queue') }}</button>
+          <div v-for="asset in items" :key="asset.id" class="list-row" :class="{ 'asset-disabled': !asset.enabled }">
+            <div class="asset-icon">▶</div><div class="grow"><b>{{ asset.title }} <small v-if="!asset.enabled" class="asset-state">{{ t('Disabled') }}</small></b><small>{{ asset.path }}</small><small>{{ asset.width || '—' }}×{{ asset.height || '—' }} · {{ asset.fps || '—' }} fps · {{ asset.duration ? Math.round(asset.duration) + 's' : 'duration unknown' }} · {{ asset.video_codec || 'codec unknown' }} · {{ asset.audio_codec ? 'audio: ' + asset.audio_codec : 'no audio stream' }}</small></div>
+            <div class="asset-controls"><button :disabled="busy || !asset.enabled" @click="enqueue(asset.id)">{{ t('Queue') }}</button><button :disabled="busy" @click="editAsset(asset)">{{ t('Edit') }}</button><button :disabled="busy" @click="toggleAsset(asset)">{{ asset.enabled ? t('Disable') : t('Enable') }}</button><button :disabled="busy" @click="removeAsset(asset)">{{ t('Delete') }}</button></div>
           </div>
         </div>
         <div v-if="!assets.length" class="empty">{{ t('No media indexed. Put files in the media folders, then scan.') }}</div>
+        <form v-if="editingAssetId" class="asset-form" @submit.prevent="saveAsset">
+          <h3>{{ t('Edit asset') }}</h3>
+          <label>{{ t('Asset title') }}<input v-model="assetForm.title" required maxlength="200"></label>
+          <label>{{ t('Asset type') }}<select v-model="assetForm.asset_type"><option value="song">{{ t('Song') }}</option><option value="welcome">{{ t('Welcome') }}</option><option value="thanks">{{ t('Thanks') }}</option><option value="interaction">{{ t('Interaction') }}</option><option value="standby">{{ t('Standby') }}</option><option value="other">{{ t('Other') }}</option></select></label>
+          <label>{{ t('Tags') }}<input v-model="assetForm.tags" :placeholder="t('Separate tags with commas')"></label>
+          <small class="form-hint">{{ t('Changing asset type revalidates the media file. Assets in playback cannot be edited or removed.') }}</small>
+          <div class="form-actions"><button class="primary" type="submit" :disabled="busy">{{ t('Save changes') }}</button><button type="button" @click="resetAsset">{{ t('Cancel') }}</button></div>
+        </form>
       </article>
     </section>
     <section class="panel rules-panel">

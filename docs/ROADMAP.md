@@ -15,6 +15,7 @@
 - [x] OBS WebSocket reconnect retry, playback startup timeout, and stalled-cursor watchdog.
 - [x] Persist pending queue, interrupted clips, active item, and playback cursor in SQLite for restart recovery.
 - [x] Dashboard controls for playback operations.
+- [x] Dashboard asset management: edit title/category/tags, enable/disable, and remove catalog records safely.
 - [ ] Validate playback and resume behavior against a real OBS instance.
 - [ ] Add automated backend and OBS integration tests.
 - [x] Bind Docker-published API and dashboard ports to host loopback (127.0.0.1) by default.

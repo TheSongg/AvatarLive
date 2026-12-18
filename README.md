@@ -69,6 +69,7 @@ FastAPI control API ── WebSocket ── Vue dashboard
 - OBS WebSocket v5 playback through one configured Media Source.
 - Dashboard controls: pause, resume, skip current clip, clear waiting queue, retry the last failed clip.
 - Dashboard event audit history with decision filters for queued, unmatched, rate-limited, rejected, and duplicate events; records are loaded from SQLite and survive page reloads.
+- Dashboard asset management: edit titles, categories, and tags; enable/disable assets; remove catalog records without deleting the underlying video file. Assets referenced by playback work are protected.
 - Dashboard language switch for Simplified Chinese and English; the selection is stored in browser local storage.
 - Media path validation: registered media must resolve inside `AVATARLIVE_MEDIA`.
 - Docker Compose deployment and CI checks.

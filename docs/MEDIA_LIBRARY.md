@@ -35,7 +35,7 @@ The scanner uses FFprobe (installed in the backend Docker image) to inspect ever
 
 A file is rejected if ffprobe cannot read it, it has no video stream, its duration is missing or invalid, or its dimensions are missing or invalid. Rejected files appear in the scan response under `skipped` with a relative path and reason. A missing FFprobe installation is reported as a scan validation error rather than silently indexing unverified files.
 
-Repeated scans refresh technical metadata for existing records while preserving their IDs, titles, tags, and enabled state. The `indexed` count represents newly registered files, not existing files whose metadata was refreshed.
+Repeated scans refresh technical metadata for existing records while preserving their IDs, titles, tags, and enabled state. Disabled assets remain disabled after rescanning. The `indexed` count represents newly registered files, not existing files whose metadata was refreshed.
 
 ## Register a single asset
 
@@ -70,3 +70,13 @@ A file with no audio stream is still a valid welcome, thanks, interaction, or st
 - A successful probe confirms readable stream metadata, not that every frame decodes without error. Full decode validation can be added as an optional deeper scan.
 - Use consistent frame rate, resolution, audio loudness, and encoding settings across clips to reduce visible transitions.
 - Only broadcast content for which you have the necessary rights.
+
+## Manage indexed assets
+
+The dashboard can edit an asset's title, category, tags, and enabled state, or remove its catalog record. Changing the category re-probes the file and applies the category validation rules (for example, songs require embedded audio). Disabling an asset excludes it from automatic matching, standby selection, and the enabled-only asset list, but keeps its catalog record. Removing an asset only deletes its SQLite catalog row; the video file is never deleted. Assets referenced by the active clip, waiting queue, or interrupted/resume work cannot be edited, disabled, or removed until playback work has completed or been cleared.
+
+API:
+
+- `GET /api/assets?include_disabled=true` includes disabled records for administration.
+- `PATCH /api/assets/{asset_id}` accepts any subset of `title`, `asset_type`, `tags`, and `enabled`.
+- `DELETE /api/assets/{asset_id}` removes only the catalog record and returns `file_deleted: false`.

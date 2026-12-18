@@ -143,6 +143,13 @@ class AssetIn(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+class AssetPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    asset_type: Literal["song", "welcome", "thanks", "interaction", "standby", "other"] | None = None
+    tags: list[str] | None = None
+    enabled: bool | None = None
+
+
 class LiveEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     platform: str = "manual"
@@ -600,11 +607,15 @@ def find_standby() -> sqlite3.Row | None:
         return c.execute("SELECT * FROM assets WHERE enabled=1 AND asset_type='standby' ORDER BY RANDOM() LIMIT 1").fetchone()
 
 
-def list_assets(asset_type: str | None = None) -> list[sqlite3.Row]:
+def list_assets(asset_type: str | None = None, include_disabled: bool = False) -> list[sqlite3.Row]:
     with db() as c:
+        clauses = [] if include_disabled else ["enabled=1"]
+        params: list[Any] = []
         if asset_type:
-            return c.execute("SELECT * FROM assets WHERE enabled=1 AND asset_type=? ORDER BY title", (asset_type,)).fetchall()
-        return c.execute("SELECT * FROM assets WHERE enabled=1 ORDER BY asset_type,title").fetchall()
+            clauses.append("asset_type=?")
+            params.append(asset_type)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        return c.execute(f"SELECT * FROM assets{where} ORDER BY asset_type,title", params).fetchall()
 
 
 def validate_rule_conditions(conditions: dict[str, Any]) -> None:
@@ -746,9 +757,32 @@ def health():
             "obs_enabled": bool(playback.player)}
 
 
+def asset_is_in_playback(asset_id: str) -> bool:
+    """Protect assets referenced by active, queued, or interrupted playback work."""
+    candidates = [playback.current, *playback.queue_snapshot(), *playback.resume_stack]
+    if any(item and item.get("asset_id") == asset_id for item in candidates):
+        return True
+    with db() as c:
+        rows = c.execute("SELECT item_json FROM playback_queue UNION ALL SELECT item_json FROM playback_resume").fetchall()
+        runtime = c.execute("SELECT current_item_json FROM playback_runtime WHERE id=1").fetchone()
+    for row in rows:
+        try:
+            if json.loads(row["item_json"]).get("asset_id") == asset_id:
+                return True
+        except (TypeError, json.JSONDecodeError):
+            continue
+    if runtime and runtime["current_item_json"]:
+        try:
+            return json.loads(runtime["current_item_json"]).get("asset_id") == asset_id
+        except (TypeError, json.JSONDecodeError):
+            return False
+    return False
+
+
 @app.get("/api/assets")
-def assets(asset_type: str | None = None):
-    return [dict(r) | {"tags": json.loads(r["tags"])} for r in list_assets(asset_type)]
+def assets(asset_type: str | None = None, include_disabled: bool = False):
+    return [dict(r) | {"tags": json.loads(r["tags"])}
+            for r in list_assets(asset_type, include_disabled=include_disabled)]
 
 
 @app.post("/api/assets", status_code=201)
@@ -776,6 +810,63 @@ def add_asset(data: AssetIn):
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This media path is already registered")
     return {"id": asset_id, **data.model_dump(), "path": str(path), "enabled": True, **metadata}
+
+
+@app.patch("/api/assets/{asset_id}")
+def update_asset(asset_id: str, patch: AssetPatch):
+    changes = patch.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(400, "At least one asset field must be provided")
+    if any(value is None for value in changes.values()):
+        raise HTTPException(422, "Asset fields cannot be null")
+    if "title" in changes:
+        changes["title"] = changes["title"].strip()
+        if not changes["title"]:
+            raise HTTPException(422, "Asset title cannot be empty")
+    if "tags" in changes:
+        changes["tags"] = json.dumps(list(dict.fromkeys(
+            tag.strip() for tag in changes["tags"] if tag.strip()
+        )), ensure_ascii=False)
+    with db() as c:
+        row = c.execute("SELECT * FROM assets WHERE id=?", (asset_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Asset not found")
+    if asset_is_in_playback(asset_id):
+        raise HTTPException(409, "Asset is currently playing, queued, or awaiting resume")
+    metadata = None
+    if "asset_type" in changes and changes["asset_type"] != row["asset_type"]:
+        try:
+            metadata = probe_media(row["path"])
+            validate_asset_type(changes["asset_type"], metadata)
+        except MediaProbeError as exc:
+            raise HTTPException(422, f"Media validation failed: {exc}")
+    assignments = [f"{key}=?" for key in changes]
+    values = list(changes.values())
+    if metadata:
+        for key in ("duration", "width", "height", "fps", "video_codec", "audio_codec", "size_bytes"):
+            assignments.append(f"{key}=?")
+            values.append(metadata[key])
+    values.append(asset_id)
+    try:
+        with db() as c:
+            c.execute(f"UPDATE assets SET {', '.join(assignments)} WHERE id=?", values)
+            updated = c.execute("SELECT * FROM assets WHERE id=?", (asset_id,)).fetchone()
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Asset update conflicts with an existing record")
+    return dict(updated) | {"tags": json.loads(updated["tags"])}
+
+
+@app.delete("/api/assets/{asset_id}")
+def delete_asset(asset_id: str):
+    with db() as c:
+        exists = c.execute("SELECT 1 FROM assets WHERE id=?", (asset_id,)).fetchone()
+    if not exists:
+        raise HTTPException(404, "Asset not found")
+    if asset_is_in_playback(asset_id):
+        raise HTTPException(409, "Asset is currently playing, queued, or awaiting resume")
+    with db() as c:
+        c.execute("DELETE FROM assets WHERE id=?", (asset_id,))
+    return {"deleted": True, "id": asset_id, "file_deleted": False}
 
 
 @app.post("/api/assets/scan")

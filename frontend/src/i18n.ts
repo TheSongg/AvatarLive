@@ -32,6 +32,9 @@ const zh: Record<string, string> = {
   'Playback action failed':'播放操作失败','Media scan failed':'媒体扫描失败','Conditions must be a JSON object':'条件必须是 JSON 对象',
   'Could not save event rule':'无法保存事件规则','Conditions must contain valid JSON':'条件必须是有效的 JSON',
   'Delete rule':'删除规则','Could not delete event rule':'无法删除事件规则','Could not update event rule':'无法更新事件规则','Enable':'启用','Disable':'停用'
+  'Edit asset':'编辑素材','Asset title':'素材名称','Tags':'标签','Separate tags with commas':'多个标签用英文逗号分隔',
+  'Changing asset type revalidates the media file. Assets in playback cannot be edited or removed.':'修改素材分类时会重新校验视频文件。正在播放、排队或等待恢复的素材不能编辑或删除。',
+  'Could not update asset':'无法更新素材','Could not delete asset':'无法删除素材','Remove asset record':'移除素材记录','The video file will be kept.':'视频文件会保留。','Cancel':'取消'
 }
 
 export function setLocale(next: Locale) {
