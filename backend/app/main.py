@@ -188,7 +188,9 @@ class Playback:
                             interrupted = True
                             break
                         state = media["state"].upper()
-                        if state.endswith("ENDED") or state.endswith("STOPPED") or state.endswith("ERROR"):
+                        if state.endswith("ERROR"):
+                            raise RuntimeError(f"OBS reported media error for {item['path']}")
+                        if state.endswith("ENDED") or state.endswith("STOPPED"):
                             break
                         if state.endswith("UNKNOWN") and time.monotonic() - item["created_at"] > 15:
                             raise RuntimeError("OBS media state is UNKNOWN; verify the configured Media Source")
@@ -290,7 +292,13 @@ app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "video_generation": False, "media_root": str(MEDIA_ROOT)}
+    return {
+        "status": "ok",
+        "video_generation": False,
+        "media_root": str(MEDIA_ROOT),
+        "playback_engine": "obs" if playback.player else "simulation",
+        "obs_enabled": bool(playback.player),
+    }
 
 
 @app.get("/api/assets")
