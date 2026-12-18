@@ -23,7 +23,8 @@
 - [x] Standby looping.
 - [x] Pause/resume/skip/clear/retry API and dashboard controls.
 - [ ] Verify actual OBS playback on the target host and add integration tests.
-- [ ] Add ffprobe-based media validation and duration extraction.
+- [x] Add ffprobe-based media validation and metadata extraction (duration, resolution, FPS, codecs, size).
+- [ ] Add optional full-frame decode validation for corrupt/truncated media.
 - [ ] Expand dashboard with detailed player telemetry and per-item controls.
 
 ## Milestone 2 — Live platform integrations
