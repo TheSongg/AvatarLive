@@ -76,6 +76,7 @@ class QueueItem(BaseModel):
     priority: int
     source_event: str | None = None
     created_at: float
+    duration: float | None = None
 
 
 class Playback:
@@ -130,8 +131,10 @@ class Playback:
                     item = asset_to_item(standby, priority=3)
                 else:
                     self.status = "idle"
-                    await self.broadcast({"type": "playback_idle"})
                     self.wakeup.clear()
+                    if any(not q.empty() for q in self.queues.values()):
+                        continue
+                    await self.broadcast({"type": "playback_idle"})
                     await self.wakeup.wait()
                     continue
             async with self.lock:
