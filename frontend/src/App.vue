@@ -569,9 +569,9 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         <code>#{{ item.id }}</code>
       </div>
       <div v-if="!auditEvents.length && !auditError" class="empty">{{ t('No audit records') }}</div>
+    </section>
       </aside>
     </div>
-    </section>
     <footer>AvatarLive · Local-first · Pre-produced media playback</footer>
   </main>
 </template>
