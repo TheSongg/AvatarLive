@@ -77,6 +77,12 @@ implicitly becomes a paid membership event. The built-in paid-membership rule re
 Platform adapters must explicitly normalize these event types and supply membership
 metadata. The engine does not infer paid membership from a generic join event.
 
+## AI intent classification
+
+When `AI_INTENT_ENABLED=true`, normalized `chat` events are sent to the configured OpenAI-compatible Chat Completions endpoint. The prompt treats audience comments as untrusted input and supplies only a bounded list of enabled, non-standby media candidates. The model must return a JSON decision with an intent, confidence, and candidate `asset_id`. AvatarLive validates the intent enum, candidate ID, media type, and confidence threshold before queueing. The model cannot create assets or issue arbitrary playback commands.
+
+If the model returns no valid asset or confidence is below `AI_CONFIDENCE_THRESHOLD`, the event is audited as unmatched. If the provider times out or errors, the event is audited as `ai_error` and is not played. `response_text` and keywords are stored in the event audit payload for operator review; they are not spoken. The AI test endpoint does not enqueue media. Configuration is environment-based; restart the backend after changing `.env`. Keep `OPENAI_API_KEY` private.
+
 ## Current boundary
 
 All matched events enqueue existing, pre-produced media. Event processing does not invoke text-to-video, image-to-video, avatar-generation, or other real-time video models. Platform authentication, reconnect logic, and official platform adapters remain separate roadmap work.

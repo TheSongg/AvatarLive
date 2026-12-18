@@ -130,6 +130,24 @@ python scripts/send_demo_event.py --type fan_club_join --membership-kind fan_clu
 
 默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。
 
+## AI 弹幕意图识别
+
+当前版本提供可选的 OpenAI Chat Completions 兼容 LLM 意图识别。开启后，`chat` 弹幕会结合素材库标题、分类和标签识别点歌、问候、感谢、提问、夸赞、情绪和普通互动，并由模型从候选预制视频中选择素材。只有模型返回的素材 ID 确实存在、已启用且置信度达到阈值时才会入队；低置信度、无匹配或接口异常均不会随机播放。点歌意图使用 P1，并沿用点歌冷却机制。LLM 生成的 `response_text` 只用于后台审计展示，不会生成语音或视频。
+
+在 `.env` 配置：
+
+```dotenv
+AI_INTENT_ENABLED=true
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=your-model-name
+AI_CONFIDENCE_THRESHOLD=0.72
+AI_REQUEST_TIMEOUT=12
+AI_MAX_CANDIDATES=80
+```
+
+`OPENAI_BASE_URL` 填服务商 API 根地址（通常以 `/v1` 结尾），系统自动请求 `/chat/completions`。密钥只传给后端容器，不会返回给浏览器。接口状态：`GET /api/ai/status`；用一条弹幕测试识别：`POST /api/ai/test`，请求体 `{"text":"主播你好，来一首晴天"}`。默认关闭 AI，不配置密钥不会影响原有规则匹配。
+
 ## 事件处理
 
 事件处理结果会写入 SQLite，可通过 `GET /api/events?limit=100` 查看。可使用 `decision=queued`、`rate_limited`、`unmatched` 或 `duplicate` 过滤。事件规则通过 `/api/event-rules` 管理，可配置事件类型、礼物/会员条件、素材标签和播放优先级。

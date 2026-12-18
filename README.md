@@ -115,6 +115,24 @@ the common rule/queue pipeline without connecting to a live platform.
 
 OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it.
 
+### AI chat intent recognition
+
+An optional OpenAI Chat Completions-compatible LLM can classify `chat` comments into song requests, greetings, thanks, questions, compliments, emotions, and general interactions, then select one candidate pre-produced asset using its title, type, and tags. A selection is queued only when its asset ID belongs to the enabled candidate catalog and confidence meets the threshold. Low-confidence/no-match decisions and provider failures fail closed; no random clip is played. Song-request intent uses P1 and the existing song cooldown. Generated `response_text` is audit metadata only; it is not converted to speech or video.
+
+Configure in `.env`:
+
+```dotenv
+AI_INTENT_ENABLED=true
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=your-model-name
+AI_CONFIDENCE_THRESHOLD=0.72
+AI_REQUEST_TIMEOUT=12
+AI_MAX_CANDIDATES=80
+```
+
+`OPENAI_BASE_URL` is the provider API root (usually ending in `/v1`); AvatarLive appends `/chat/completions`. The API key stays in the backend container and is never returned to the browser. Check configuration with `GET /api/ai/status`; test a comment with `POST /api/ai/test` and `{"text":"Hello, play a song"}`. AI is disabled by default; existing deterministic event rules continue to work when disabled.
+
 ### Event processing
 
 Event decisions are recorded in SQLite and can be inspected through `GET /api/events?limit=100` (optionally filter with `decision=queued`, `rate_limited`, `unmatched`, or `duplicate`). Configurable event rules are managed through `/api/event-rules`; rules map event types, gift/member conditions, asset tags, and playback priority. Ordinary `join`, paid `membership`, and `fan_club_join` are separate event types. Song requests use a 60-second per-user cooldown and a 30-second global same-song cooldown by default. Configure `SONG_USER_COOLDOWN_SECONDS`, `SONG_GLOBAL_COOLDOWN_SECONDS`, and `EVENT_AUDIT_RETENTION_DAYS` in `.env`; set a cooldown to `0` to disable it. See [docs/EVENT_PROCESSING.md](docs/EVENT_PROCESSING.md) for behavior and response semantics.
