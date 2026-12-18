@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .obs_player import ObsMediaPlayer
-from .media_probe import MediaProbeError, probe_media
+from .media_probe import MediaProbeError, probe_media, validate_asset_type
 
 ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
 MEDIA_ROOT = Path(os.getenv("AVATARLIVE_MEDIA", str(ROOT / "media"))).resolve()
@@ -393,8 +393,10 @@ def add_asset(data: AssetIn):
         metadata = probe_media(path)
     except MediaProbeError as exc:
         raise HTTPException(422, f"Media validation failed: {exc}")
-    if data.asset_type == "song" and not metadata["has_audio"]:
-        raise HTTPException(422, "Song assets must contain an embedded audio stream")
+    try:
+        validate_asset_type(data.asset_type, metadata)
+    except MediaProbeError as exc:
+        raise HTTPException(422, str(exc))
     asset_id = str(uuid.uuid4())
     try:
         with db() as c:
@@ -432,9 +434,10 @@ def scan_assets():
         parts = path.relative_to(MEDIA_ROOT).parts
         folder = parts[0].lower() if len(parts) > 1 else "other"
         asset_type = folder if folder in ASSET_TYPES else "other"
-        if asset_type == "song" and not metadata["has_audio"]:
-            skipped.append({"path": str(resolved.relative_to(MEDIA_ROOT)),
-                            "reason": "Song assets must contain an embedded audio stream"})
+        try:
+            validate_asset_type(asset_type, metadata)
+        except MediaProbeError as exc:
+            skipped.append({"path": str(resolved.relative_to(MEDIA_ROOT)), "reason": str(exc)})
             continue
         with db() as c:
             exists = c.execute("SELECT 1 FROM assets WHERE path=?", (str(resolved),)).fetchone()
