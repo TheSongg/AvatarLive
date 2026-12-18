@@ -1,6 +1,7 @@
 import unittest
 
-from app.media_probe import MediaProbeError, parse_frame_rate, parse_probe_output
+from app.media_probe import (MediaProbeError, parse_frame_rate, parse_probe_output,
+                             validate_asset_type)
 
 
 class FrameRateTests(unittest.TestCase):
@@ -60,6 +61,13 @@ class ProbeOutputTests(unittest.TestCase):
         ]}
         with self.assertRaises(MediaProbeError):
             parse_probe_output(payload, 10)
+
+    def test_song_requires_embedded_audio(self):
+        with self.assertRaises(MediaProbeError):
+            validate_asset_type("song", {"has_audio": False})
+
+    def test_silent_standby_is_allowed(self):
+        validate_asset_type("standby", {"has_audio": False})
 
 
 if __name__ == "__main__":
