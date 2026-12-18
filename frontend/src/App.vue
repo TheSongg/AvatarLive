@@ -9,15 +9,24 @@ const error = ref('')
 const online = ref(false)
 const busy = ref(false)
 const scanReport = ref<any>(null)
+const rules = ref<any[]>([])
+const editingRuleId = ref<string | null>(null)
+const ruleForm = ref<any>({
+  name: '', event_type: 'gift', platform: '', conditions: '{}',
+  asset_type: 'thanks', asset_tags: '', playback_priority: 0,
+  rule_order: 0, enabled: true
+})
 
 async function refresh() {
   try {
-    const [a, s] = await Promise.all([
+    const [a, s, r] = await Promise.all([
       fetch(api + '/api/assets').then(r => r.json()),
-      fetch(api + '/api/playback').then(r => r.json())
+      fetch(api + '/api/playback').then(r => r.json()),
+      fetch(api + '/api/event-rules').then(r => r.json())
     ])
     assets.value = a
     state.value = s
+    rules.value = r
     online.value = true
     error.value = ''
   } catch {
@@ -57,6 +66,101 @@ async function scan() {
     busy.value = false
   }
 }
+async function saveRule() {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const conditions = JSON.parse(ruleForm.value.conditions || '{}')
+    if (!conditions || Array.isArray(conditions) || typeof conditions !== 'object') {
+      throw new Error('Conditions must be a JSON object')
+    }
+    const payload = {
+      name: ruleForm.value.name,
+      event_type: ruleForm.value.event_type,
+      platform: ruleForm.value.platform.trim() || null,
+      conditions,
+      asset_type: ruleForm.value.asset_type,
+      asset_tags: ruleForm.value.asset_tags.split(',').map((tag: string) => tag.trim()).filter(Boolean),
+      playback_priority: Number(ruleForm.value.playback_priority),
+      rule_order: Number(ruleForm.value.rule_order),
+      enabled: Boolean(ruleForm.value.enabled)
+    }
+    const path = editingRuleId.value
+      ? '/api/event-rules/' + encodeURIComponent(editingRuleId.value)
+      : '/api/event-rules'
+    const r = await fetch(api + path, {
+      method: editingRuleId.value ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    const body = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(body.detail || 'Could not save event rule')
+    resetRule()
+    await refresh()
+  } catch (e: any) {
+    error.value = e instanceof SyntaxError ? 'Conditions must contain valid JSON' : e.message
+  } finally {
+    busy.value = false
+  }
+}
+function editRule(rule: any) {
+  editingRuleId.value = rule.id
+  ruleForm.value = {
+    name: rule.name, event_type: rule.event_type, platform: rule.platform || '',
+    conditions: JSON.stringify(rule.conditions, null, 2),
+    asset_type: rule.asset_type, asset_tags: (rule.asset_tags || []).join(', '),
+    playback_priority: rule.playback_priority, rule_order: rule.rule_order,
+    enabled: rule.enabled
+  }
+}
+function resetRule() {
+  editingRuleId.value = null
+  ruleForm.value = {
+    name: '', event_type: 'gift', platform: '', conditions: '{}',
+    asset_type: 'thanks', asset_tags: '', playback_priority: 0,
+    rule_order: 0, enabled: true
+  }
+}
+async function deleteRule(rule: any) {
+  if (rule.id.startsWith('builtin:') || busy.value) return
+  if (!window.confirm('Delete rule "' + rule.name + '"?')) return
+  busy.value = true
+  try {
+    const r = await fetch(api + '/api/event-rules/' + encodeURIComponent(rule.id), { method: 'DELETE' })
+    const body = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(body.detail || 'Could not delete event rule')
+    if (editingRuleId.value === rule.id) resetRule()
+    await refresh()
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function toggleRule(rule: any) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const payload = {
+      name: rule.name, event_type: rule.event_type, platform: rule.platform,
+      conditions: rule.conditions, asset_type: rule.asset_type,
+      asset_tags: rule.asset_tags, playback_priority: rule.playback_priority,
+      rule_order: rule.rule_order, enabled: !rule.enabled
+    }
+    const r = await fetch(api + '/api/event-rules/' + encodeURIComponent(rule.id), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    const body = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(body.detail || 'Could not update event rule')
+    await refresh()
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
 async function enqueue(id: string) {
   await action('/api/playback/queue/' + id)
 }
@@ -128,6 +232,69 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         </div>
         <div v-if="!assets.length" class="empty">No media indexed. Put files in the media folders, then scan.</div>
       </article>
+    </section>
+    <section class="panel rules-panel">
+      <div class="panel-head">
+        <div><h2>Event rules</h2><small>Map live events to pre-produced clips and playback priority</small></div>
+        <button @click="resetRule">New rule</button>
+      </div>
+      <div class="rules-layout">
+        <div class="rules-list">
+          <div v-for="rule in rules" :key="rule.id" class="rule-row">
+            <div class="grow">
+              <b>{{ rule.name }}</b>
+              <small>{{ rule.platform || 'All platforms' }} · {{ rule.event_type }} → {{ rule.asset_type }} · P{{ rule.playback_priority }}</small>
+              <small v-if="Object.keys(rule.conditions || {}).length">Conditions: {{ JSON.stringify(rule.conditions) }}</small>
+              <small v-if="rule.asset_tags?.length">Required tags: {{ rule.asset_tags.join(', ') }}</small>
+            </div>
+            <span class="rule-state" :class="{ disabled: !rule.enabled }">{{ rule.enabled ? 'Enabled' : 'Disabled' }}</span>
+            <button :disabled="busy" @click="editRule(rule)">Edit</button>
+            <button :disabled="busy" @click="toggleRule(rule)">{{ rule.enabled ? 'Disable' : 'Enable' }}</button>
+            <button v-if="!rule.id.startsWith('builtin:')" :disabled="busy" @click="deleteRule(rule)">Delete</button>
+            <small v-else class="built-in">Built-in</small>
+          </div>
+          <div v-if="!rules.length" class="empty">No event rules loaded</div>
+        </div>
+        <form class="rule-form" @submit.prevent="saveRule">
+          <h3>{{ editingRuleId ? 'Edit rule' : 'Create rule' }}</h3>
+          <label>Rule name<input v-model="ruleForm.name" required maxlength="120" placeholder="High value gift thanks"></label>
+          <div class="form-pair">
+            <label>Event type
+              <select v-model="ruleForm.event_type">
+                <option value="gift">Gift</option><option value="membership">Paid membership</option>
+                <option value="fan_club_join">Fan club join</option><option value="super_chat">Super chat</option>
+                <option value="song_request">Song request</option><option value="follow">Follow</option>
+                <option value="join">Ordinary join</option><option value="chat">Chat</option><option value="like">Like</option>
+              </select>
+            </label>
+            <label>Platform<input v-model="ruleForm.platform" placeholder="Any platform"></label>
+          </div>
+          <label>Conditions JSON<textarea v-model="ruleForm.conditions" rows="4" spellcheck="false"></textarea></label>
+          <small class="form-hint">Keys: gift_name, membership_kind, membership_level, min_amount, max_amount, min_gift_count, text_contains.</small>
+          <div class="form-pair">
+            <label>Asset type
+              <select v-model="ruleForm.asset_type">
+                <option value="thanks">Thanks</option><option value="welcome">Welcome</option>
+                <option value="interaction">Interaction</option><option value="song">Song</option>
+                <option value="other">Other</option><option value="standby">Standby</option>
+              </select>
+            </label>
+            <label>Playback priority
+              <select v-model.number="ruleForm.playback_priority">
+                <option :value="0">P0 · Highest</option><option :value="1">P1</option>
+                <option :value="2">P2</option><option :value="3">P3 · Lowest</option>
+              </select>
+            </label>
+          </div>
+          <label>Required asset tags<input v-model="ruleForm.asset_tags" placeholder="rocket, premium"></label>
+          <label>Rule order<input v-model.number="ruleForm.rule_order" type="number"></label>
+          <label class="check-label"><input v-model="ruleForm.enabled" type="checkbox"> Enabled</label>
+          <div class="form-actions">
+            <button class="primary" type="submit" :disabled="busy">{{ editingRuleId ? 'Save changes' : 'Create rule' }}</button>
+            <button type="button" @click="resetRule">Reset</button>
+          </div>
+        </form>
+      </div>
     </section>
     <section class="panel event-panel"><div class="panel-head"><div><h2>Live event feed</h2><small>Normalized events and playback notifications</small></div></div>
       <div v-for="(event, i) in events" :key="i" class="event"><code>{{ event.type }}</code><span>{{ event.item?.title || event.event?.text || event.item?.asset_type || 'System event' }}</span></div>
