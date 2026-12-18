@@ -16,16 +16,16 @@ AvatarLive is an event-driven live-stream automation platform built around **pre
 - Control OBS and expose playback/stream status to a web dashboard.
 - Add platform adapters without coupling business logic to a specific platform.
 
-## Playback priority (initial proposal)
+## Playback priority
 
 | Priority | Content | Behavior |
 |---|---|---|
-| P0 | Membership / gift acknowledgements and configured urgent events | Interrupt current item according to policy |
-| P1 | Song requests and queued audience content | FIFO or configured ordering |
-| P2 | Welcome, follow, chat-reaction, and other interaction clips | Run when policy permits |
-| P3 | Standby videos | Loop only when no higher-priority item is ready |
+| P0 | Membership / gift acknowledgements and configured urgent events | Interrupt lower-priority playback |
+| P1 | Song requests and queued audience content | FIFO within priority |
+| P2 | Welcome, follow, chat-reaction, and other interaction clips | Run when higher-priority work is clear |
+| P3 | Standby videos | Loop while no higher-priority item is ready |
 
-Exact priority, deduplication, cooldown, and interruption rules will be configurable. A completed interrupt clip should resume the interrupted item when a valid resume point exists; otherwise it should restart according to the selected policy.
+P0 is the highest priority. Interrupted items retain their OBS cursor and are resumed after higher-priority items complete. A skipped item is not resumed. Queue clearing removes waiting items without stopping the current clip.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ Media library ─────► asset matcher
                    playback scheduler
                             │
                             ▼
-                 local media player
+                 OBS Media Source player
                             │
                             ▼
                        OBS output
@@ -56,27 +56,17 @@ Media library ─────► asset matcher
 FastAPI control API ── WebSocket ── Vue dashboard
 ```
 
-## Planned stack
+## Current implementation
 
-- Backend: Python 3.12+, FastAPI, Pydantic, asyncio
-- Frontend: Vue 3 + TypeScript
-- Persistence: SQLite for the MVP; PostgreSQL can be added for multi-instance deployments
-- Playback: OBS WebSocket v5 Media Source control (pre-produced files only)
-- Streaming integration: OBS WebSocket (OBS remains the scene and stream controller)
-- Deployment: Docker Compose
+- FastAPI backend, SQLite media catalog, event ingestion, idempotency, and WebSocket updates.
+- Local media scanning and title/tag matching for song requests and interaction events.
+- Priority scheduler with P0 preemption, cursor-based resume, and standby looping.
+- OBS WebSocket v5 playback through one configured Media Source.
+- Dashboard controls: pause, resume, skip current clip, clear waiting queue, retry the last failed clip.
+- Media path validation: registered media must resolve inside `AVATARLIVE_MEDIA`.
+- Docker Compose deployment and CI checks.
 
-## Repository status
-
-This repository is the initial project scaffold. The first implementation milestone is a locally runnable MVP with:
-
-1. Media asset registration and metadata.
-2. A normalized event API and a development event simulator.
-3. Song/interaction matching against registered local assets.
-4. Priority queues and standby scheduling.
-5. Playback state/events and a player abstraction.
-6. OBS integration boundary, configuration, and deployment documentation.
-
-Platform adapters are added behind a common interface. Platform-specific access, authentication, and compliance requirements must be validated before enabling a live connector.
+**Not yet production-ready:** Real OBS playback and seek/resume behavior still need validation on the target machine. Live Douyin/YouTube connectors, AI intent classification, multi-room support, and ffprobe-based validation are not yet implemented.
 
 ## Quick start
 
@@ -105,7 +95,13 @@ Send a development song-request event:
 python scripts/send_demo_event.py --type song_request --song "晴天"
 ```
 
-The backend now includes an OBS WebSocket media player. It remains disabled by default: configure OBS and the shared media path, then set `OBS_ENABLED=true` in `.env`. Without that setting the scheduler stays in simulation mode and does not send video to OBS. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/MEDIA_LIBRARY.md](docs/MEDIA_LIBRARY.md).
+### Enable OBS playback
+
+OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it.
+
+### Playback controls
+
+The dashboard exposes the current playback controls. The HTTP API is documented in [docs/PLAYBACK_CONTROLS.md](docs/PLAYBACK_CONTROLS.md). See [docs/MEDIA_LIBRARY.md](docs/MEDIA_LIBRARY.md) for media organization and [docs/ROADMAP.md](docs/ROADMAP.md) for the development plan.
 
 ## Safety and operational notes
 
@@ -114,6 +110,7 @@ The backend now includes an OBS WebSocket media player. It remains disabled by d
 - Protect platform cookies, tokens, and OBS credentials; keep secrets out of Git.
 - Do not assume that every platform exposes every event type or guarantees delivery.
 - Use event IDs and idempotency keys where available to reduce duplicate playback.
+- Do not expose the OBS WebSocket port to the public internet.
 
 ## License
 
