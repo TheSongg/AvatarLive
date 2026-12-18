@@ -1061,13 +1061,20 @@ async def ingest_event(event: LiveEvent):
     ai_decision: dict[str, Any] | None = None
     ai_error: str | None = None
     if event.event_type == "chat" and ai_intent_enabled():
+        with db() as c:
+            already_seen = c.execute(
+                "SELECT 1 FROM seen_events WHERE event_id=?", (event.event_id,)
+            ).fetchone()
         try:
-            candidates = [
-                {"id": row["id"], "title": row["title"], "asset_type": row["asset_type"],
-                 "tags": json.loads(row["tags"])}
-                for row in list_assets() if row["asset_type"] != "standby"
-            ]
-            ai_decision = await classify_comment(event.text, candidates)
+            if already_seen:
+                ai_decision = None
+            else:
+                candidates = [
+                    {"id": row["id"], "title": row["title"], "asset_type": row["asset_type"],
+                     "tags": json.loads(row["tags"])}
+                    for row in list_assets() if row["asset_type"] != "standby"
+                ]
+                ai_decision = await classify_comment(event.text, candidates)
         except Exception as exc:
             ai_error = str(exc)[:500]
             LOG.warning("AI intent classification failed: %s", ai_error)
@@ -1093,6 +1100,8 @@ async def ingest_event(event: LiveEvent):
                 result = {"accepted": False, "matched": False, "reason": "Song title is empty"}
                 decision_done = True
             elif event.event_type == "chat" and ai_intent_enabled() and ai_error:
+                # Permit a platform retry after a transient provider failure.
+                c.execute("DELETE FROM seen_events WHERE event_id=?", (event.event_id,))
                 write_event_audit(c, event, "ai_error", ai_error, now=now)
                 result = {"accepted": False, "matched": False, "ai_error": True,
                           "reason": "AI intent service failed"}

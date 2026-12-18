@@ -14,6 +14,7 @@ const online = ref(false)
 const busy = ref(false)
 const scanReport = ref<any>(null)
 const rules = ref<any[]>([])
+const aiStatus = ref<any>({ enabled: false, configured: false, model: null })
 const editingRuleId = ref<string | null>(null)
 const editingAssetId = ref<string | null>(null)
 const assetForm = ref<any>({ title: '', asset_type: 'interaction', tags: '' })
@@ -25,16 +26,18 @@ const ruleForm = ref<any>({
 
 async function refresh() {
   try {
-    const [a, s, r, history] = await Promise.all([
+    const [a, s, r, history, ai] = await Promise.all([
       fetch(api + '/api/assets?include_disabled=true').then(r => r.json()),
       fetch(api + '/api/playback').then(r => r.json()),
       fetch(api + '/api/event-rules').then(r => r.json()),
-      fetch(api + '/api/events?limit=100' + (auditDecision.value ? '&decision=' + encodeURIComponent(auditDecision.value) : '')).then(r => r.json())
+      fetch(api + '/api/events?limit=100' + (auditDecision.value ? '&decision=' + encodeURIComponent(auditDecision.value) : '')).then(r => r.json()),
+      fetch(api + '/api/ai/status').then(r => r.json())
     ])
     assets.value = a
     state.value = s
     rules.value = r
     auditEvents.value = history
+    aiStatus.value = ai
     auditError.value = ''
     online.value = true
     error.value = ''
@@ -308,6 +311,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       <article><span>{{ t('Media assets') }}</span><b>{{ assets.length }}</b></article>
       <article><span>{{ t('Queued items') }}</span><b>{{ state.queue?.length || 0 }}</b></article>
       <article><span>{{ t('Recent events') }}</span><b>{{ events.length }}</b></article>
+      <article><span>{{ t('AI intent') }}</span><b>{{ aiStatus.enabled ? (aiStatus.configured ? t('Ready') : t('Configuration missing')) : t('Disabled') }}</b><small>{{ aiStatus.model || t('No model configured') }}</small></article>
     </section>
     <section class="columns">
       <article class="panel">
@@ -455,6 +459,11 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
           <small>{{ item.platform }} · {{ item.user_name || item.user_id || t('Unknown user') }} · {{ formatTimestamp(item.created_at) }}</small>
           <small v-if="item.reason" class="audit-reason">{{ item.reason }}</small>
           <small v-else-if="item.event_key">{{ t('Event key:') }} {{ item.event_key }}</small>
+          <small v-if="item.payload?._ai_decision" class="audit-reason">
+            {{ t('AI intent:') }} {{ item.payload._ai_decision.intent }}
+            · {{ Math.round(item.payload._ai_decision.confidence * 100) }}%
+            <span v-if="item.payload._ai_decision.response_text"> · {{ item.payload._ai_decision.response_text }}</span>
+          </small>
         </div>
         <code>#{{ item.id }}</code>
       </div>
