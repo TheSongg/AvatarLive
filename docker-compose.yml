@@ -15,6 +15,8 @@ services:
       OBS_PASSWORD: ${OBS_PASSWORD:-}
       OBS_MEDIA_INPUT: ${OBS_MEDIA_INPUT:-AvatarLivePlayer}
       OBS_MEDIA_ROOT: ${OBS_MEDIA_ROOT:-/media}
+      OBS_START_TIMEOUT: ${OBS_START_TIMEOUT:-15}
+      OBS_STALL_TIMEOUT: ${OBS_STALL_TIMEOUT:-30}
       LOG_LEVEL: INFO
     volumes:
       - ./data:/data
