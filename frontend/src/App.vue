@@ -68,8 +68,10 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
     </header>
     <div class="notice"><strong>Pre-produced media only.</strong> This release plays existing digital-human video files. It does not generate video in real time.</div>
     <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="state.last_error" class="error">Player error: {{ state.last_error }}</p>
     <section class="stats">
       <article><span>Playback</span><b>{{ state.status || '—' }}</b></article>
+      <article><span>Player engine</span><b>{{ state.engine === 'obs' ? 'OBS' : 'Simulation' }}</b></article>
       <article><span>Media assets</span><b>{{ assets.length }}</b></article>
       <article><span>Queued items</span><b>{{ state.queue?.length || 0 }}</b></article>
       <article><span>Recent events</span><b>{{ events.length }}</b></article>
