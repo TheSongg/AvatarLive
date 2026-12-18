@@ -1,0 +1,154 @@
+# AvatarLive
+
+**AI 数字人直播自动化系统**
+
+[简体中文](README.zh-CN.md) | [English](README.md)
+
+AvatarLive 是一个事件驱动的直播自动化平台，围绕**提前制作好的数字人视频素材**构建。系统接收直播互动事件，将事件与媒体库中的视频素材匹配，根据规则和优先级调度播放，并通过 OBS 输出直播画面。
+
+> **当前版本的重要限制：** 所有直播视频都必须提前制作完成。AvatarLive 只负责素材索引、匹配、排队、打断、恢复和播放，**不进行实时 AI 视频生成**，也不需要视频生成模型或 GPU。
+
+## 功能目标
+
+- 通过平台适配器接收直播评论、点歌、礼物、会员、关注等事件。
+- 将不同平台的事件转换为统一的数据结构。
+- 根据点歌请求和互动规则匹配预制视频素材。
+- 按优先级调度播放，支持排队、抢占、中断和恢复。
+- 没有更高优先级内容时循环播放待机视频。
+- 控制 OBS，并向 Web 控制台提供播放状态。
+- 通过适配器扩展平台，不将平台逻辑耦合到播放调度器中。
+
+## 播放优先级
+
+| 优先级 | 内容 | 行为 |
+|---|---|---|
+| P0 | 会员/礼物感谢及配置为紧急的事件 | 打断低优先级播放 |
+| P1 | 点歌及排队的观众内容 | 同优先级 FIFO |
+| P2 | 欢迎、关注、聊天互动等视频 | 高优先级任务完成后播放 |
+| P3 | 待机视频 | 没有更高优先级任务时循环播放 |
+
+P0 为最高优先级。被打断的视频会保存 OBS 播放位置，在高优先级内容完成后恢复。主动跳过的视频不会自动恢复。清空队列只移除等待中的项目，不会停止当前视频。
+
+## 系统架构
+
+```text
+直播平台
+   │
+   ▼
+平台适配器 ──► 标准化事件
+                    │
+                    ▼
+               意图/规则引擎
+                    │
+                    ▼
+媒体库 ─────────► 素材匹配
+                    │
+                    ▼
+                播放调度器
+                    │
+                    ▼
+              OBS Media Source
+                    │
+                    ▼
+                 OBS 输出
+                    │
+                    ▼
+                 直播平台
+
+FastAPI 控制 API ── WebSocket ── Vue 管理界面
+```
+
+## 当前已实现
+
+- FastAPI 后端、SQLite 媒体目录、标准化事件接入、事件审计、幂等处理和 WebSocket 更新。
+- 平台适配器协议及本地模拟器适配器，可用于开发阶段回放事件；目前尚未包含真实平台连接器。
+- 点歌防刷：按用户冷却和全局同歌曲冷却，可通过环境变量配置。
+- 基于 FFprobe 的媒体校验和元数据索引，包括时长、分辨率、帧率、编码和文件大小。
+- 支持 P0 抢占、保存播放位置后恢复，以及待机视频循环。
+- SQLite 持久化播放队列，支持服务重启后恢复等待、被打断和当前播放任务。
+- 通过 OBS WebSocket v5 控制一个配置好的 Media Source。
+- 控制台支持暂停、继续、跳过当前视频、清空等待队列、重试上次失败视频。
+- 媒体路径校验：注册的媒体文件必须位于 `AVATARLIVE_MEDIA` 指定目录内。
+- Docker Compose 部署和 CI 检查。
+- 控制台支持简体中文和英文切换，并记住上次选择的语言。
+
+**尚未达到生产就绪状态：** 真实 OBS 环境中的播放和精确 seek/恢复行为仍需在目标机器上验证。抖音/YouTube 实时连接器、AI 意图分类、多直播间支持和完整解码验证尚未实现。
+
+## 快速开始
+
+### 环境要求
+
+- Docker Engine
+- Docker Compose
+
+### 启动
+
+1. 克隆仓库。
+2. 将提前制作好的视频放入以下目录：`media/song`、`media/welcome`、`media/thanks`、`media/interaction` 和 `media/standby`。
+3. 启动服务：
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+4. 浏览器打开控制台：`http://127.0.0.1:5173`。
+5. 扫描媒体文件：
+
+   ```bash
+   curl -X POST http://127.0.0.1:8000/api/assets/scan
+   ```
+
+6. API 文档：`http://127.0.0.1:8000/docs`。
+
+### 本地访问限制
+
+Docker 默认只将后端和前端端口绑定到宿主机回环地址 `127.0.0.1`。局域网内其他设备不能直接访问这些端口。
+
+- 控制台：`http://127.0.0.1:5173`
+- API：`http://127.0.0.1:8000`
+- API 文档：`http://127.0.0.1:8000/docs`
+
+除非明确需要远程访问，否则不要将宿主机绑定地址改成 `0.0.0.0`。容器之间仍通过 Docker Compose 内部网络通信，不受该设置影响。
+
+### 模拟直播事件
+
+使用本地模拟器适配器发送开发测试事件：
+
+```bash
+python scripts/send_demo_event.py --type song_request --song "晴天"
+python scripts/send_demo_event.py --type gift --text "Rocket" --amount 100 --gift-count 1
+python scripts/send_demo_event.py --type membership --membership-kind paid --membership-level "Gold"
+python scripts/send_demo_event.py --type fan_club_join --membership-kind fan_club
+```
+
+模拟器调用 `/api/platform-events/simulator`，事件会经过统一校验、规则匹配、审计和播放队列流程，但不会连接真实直播平台。
+
+### 启用 OBS 播放
+
+默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。
+
+## 事件处理
+
+事件处理结果会写入 SQLite，可通过 `GET /api/events?limit=100` 查看。可使用 `decision=queued`、`rate_limited`、`unmatched` 或 `duplicate` 过滤。事件规则通过 `/api/event-rules` 管理，可配置事件类型、礼物/会员条件、素材标签和播放优先级。
+
+普通观众进入（`join`）、付费会员（`membership`）和加入粉丝团（`fan_club_join`）是不同事件类型。**不能将普通观众进入推断为付费会员。**
+
+默认点歌冷却时间为：单用户 60 秒、全局相同歌曲 30 秒。可在 `.env` 中配置 `SONG_USER_COOLDOWN_SECONDS`、`SONG_GLOBAL_COOLDOWN_SECONDS` 和 `EVENT_AUDIT_RETENTION_DAYS`。将冷却时间设置为 `0` 可关闭对应限制。详细说明参见 [事件处理说明](docs/EVENT_PROCESSING.md)。
+
+## 播放控制
+
+控制台提供常用播放操作。HTTP API 说明见 [播放控制文档](docs/PLAYBACK_CONTROLS.md)。媒体目录组织方式见 [媒体库说明](docs/MEDIA_LIBRARY.md)，开发计划见 [路线图](docs/ROADMAP.md)。
+
+## 安全与运维说明
+
+- 仅使用自己拥有或已获得直播授权的媒体素材。
+- 遵守各直播平台当前的 API、自动化和直播规范。
+- 妥善保管平台 Cookie、Token 和 OBS 凭据，不要将密钥提交到 Git。
+- 不要假设所有平台都提供相同事件类型或保证事件必达。
+- 尽可能使用事件 ID 和幂等键，减少重复播放。
+- 不要将 OBS WebSocket 端口暴露到公网。
+- 如果未来通过反向代理或隧道开放远程访问，必须先增加身份认证和访问控制。
+
+## 许可证
+
+MIT，详见 [LICENSE](LICENSE)。
