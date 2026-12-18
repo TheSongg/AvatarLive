@@ -101,5 +101,39 @@ class PlaybackControlTests(unittest.TestCase):
         asyncio.run(scenario())
 
 
+
+
+
+class ObsReconnectTests(unittest.TestCase):
+    def test_reconnects_once_after_request_failure(self):
+        from unittest.mock import patch
+        from app.obs_player import ObsMediaPlayer
+
+        class FakeClient:
+            def __init__(self, should_fail=False):
+                self.should_fail = should_fail
+                self.disconnected = False
+
+            def get_version(self):
+                if self.should_fail:
+                    raise ConnectionError("websocket closed")
+                return "ok"
+
+            def disconnect(self):
+                self.disconnected = True
+
+        player = ObsMediaPlayer()
+        clients = [FakeClient(True), FakeClient(False)]
+
+        def connect(**kwargs):
+            return clients.pop(0)
+
+        with patch("app.obs_player.obs.ReqClient", side_effect=connect):
+            result = player._call("get_version")
+        self.assertEqual(result, "ok")
+        self.assertIsNotNone(player._client)
+        self.assertTrue(clients == [])
+
+
 if __name__ == "__main__":
     unittest.main()
