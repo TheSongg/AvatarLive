@@ -22,3 +22,5 @@
 .pending-info small{display:block;color:#8292aa;font-size:11px;margin-top:5px}
 .pending-duration{color:#a9bad1;font:500 12px 'DM Sans';font-variant-numeric:tabular-nums;white-space:nowrap}
 .queue-empty{padding:18px 8px}
+
+.p0-current{background:#30291c;border-color:#76602e}

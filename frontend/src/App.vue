@@ -286,7 +286,7 @@ onMounted(() => {
       const item = JSON.parse(e.data)
       events.value.unshift(item)
       events.value = events.value.slice(0, 30)
-      if (['playback_started', 'playback_finished', 'playback_interrupted', 'playback_skipped', 'queue_updated', 'queue_cleared', 'playback_paused', 'playback_resumed'].includes(item.type)) refresh()
+      if (['playback_started', 'playback_finished', 'playback_interrupted', 'playback_skipped', 'queue_updated', 'queue_cleared', 'playback_paused', 'playback_resumed', 'p0_overlay_starting', 'p0_overlay_started', 'p0_overlay_finished', 'p0_overlay_error', 'p0_overlay_skip_requested'].includes(item.type)) refresh()
     }
   } catch { /* polling remains available */ }
 })
@@ -314,10 +314,14 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         <div class="panel-head"><div><h2>{{ t('Now playing') }}</h2><small>{{ t('Current playback state') }}</small></div><button @click="refresh">{{ t('Refresh') }}</button></div>
         <div v-if="state.current" class="current"><span class="pulse"></span><div><b>{{ state.current.title }}</b><small>{{ state.current.asset_type }} · priority {{ state.current.priority }}</small></div></div>
         <div v-else class="empty">{{ t('No active clip') }}</div>
+        <div v-if="state.p0_current" class="current p0-current">
+          <span class="pulse"></span>
+          <div><b>{{ t('P0 overlay') }} · {{ state.p0_current.title }}</b><small>{{ t('Base video continues playing underneath') }}</small></div>
+        </div>
         <div class="controls">
           <button :disabled="busy || !state.current || state.paused" @click="action('/api/playback/pause')">{{ t('Pause') }}</button>
           <button :disabled="busy || !state.paused" @click="action('/api/playback/resume')">{{ t('Resume') }}</button>
-          <button :disabled="busy || !state.current" @click="action('/api/playback/skip')">{{ t('Skip current') }}</button>
+          <button :disabled="busy || (!state.current && !state.p0_current)" @click="action('/api/playback/skip')">{{ t('Skip current') }}</button>
           <button :disabled="busy || !state.queue?.length" @click="action('/api/playback/queue', 'DELETE')">{{ t('Clear queue') }}</button>
           <button :disabled="busy || !state.can_retry" @click="action('/api/playback/retry')">{{ t('Retry failed') }}</button>
         </div>
