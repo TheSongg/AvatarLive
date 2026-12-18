@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import sqlite3
 import time
 import uuid
@@ -21,7 +20,6 @@ from .obs_player import ObsMediaPlayer
 ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
 MEDIA_ROOT = Path(os.getenv("AVATARLIVE_MEDIA", str(ROOT / "media"))).resolve()
 DB_PATH = Path(os.getenv("AVATARLIVE_DB", str(ROOT / "avatarlive.db")))
-STANDBY_INTERVAL = float(os.getenv("STANDBY_INTERVAL", "2"))
 OBS_ENABLED = os.getenv("OBS_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 LOG = logging.getLogger("avatarlive")
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -29,6 +27,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 EVENT_PRIORITIES = {"gift": 0, "membership": 0, "super_chat": 0, "song_request": 1,
                     "chat": 2, "follow": 2, "like": 2, "join": 2}
 ASSET_TYPES = {"song", "welcome", "thanks", "interaction", "standby", "other"}
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi"}
 
 
 def db() -> sqlite3.Connection:
@@ -49,12 +48,29 @@ def init_db() -> None:
             event_id TEXT PRIMARY KEY, created_at REAL NOT NULL)""")
 
 
+def media_path(value: str) -> Path:
+    """Resolve a media path and reject paths outside the configured media root."""
+    candidate = Path(value).expanduser()
+    if not candidate.is_absolute():
+        candidate = MEDIA_ROOT / candidate
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(MEDIA_ROOT)
+    except ValueError:
+        raise HTTPException(400, "Media path must be inside AVATARLIVE_MEDIA")
+    if not resolved.is_file():
+        raise HTTPException(400, "Media file does not exist on the server")
+    if resolved.suffix.lower() not in VIDEO_EXTENSIONS:
+        raise HTTPException(400, "Unsupported video format")
+    return resolved
+
+
 class AssetIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     asset_type: Literal["song", "welcome", "thanks", "interaction", "standby", "other"]
     path: str
-    tags: list[str] = []
-    duration: float | None = None
+    tags: list[str] = Field(default_factory=list)
+    duration: float | None = Field(default=None, gt=0)
 
 
 class LiveEvent(BaseModel):
@@ -67,7 +83,7 @@ class LiveEvent(BaseModel):
     song_title: str | None = None
     gift_name: str | None = None
     amount: float | None = None
-    payload: dict[str, Any] = {}
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class QueueItem(BaseModel):
@@ -95,6 +111,9 @@ class Playback:
         self.lock = asyncio.Lock()
         self.player = ObsMediaPlayer() if OBS_ENABLED else None
         self.last_error: str | None = None
+        self.last_failed_item: dict[str, Any] | None = None
+        self.paused = False
+        self.skip_requested = asyncio.Event()
 
     async def broadcast(self, event: dict[str, Any]) -> None:
         stale = []
@@ -122,22 +141,59 @@ class Playback:
         return None
 
     def queue_snapshot(self) -> list[dict[str, Any]]:
-        items = []
+        entries = []
         for priority, q in self.queues.items():
-            items.extend(x[1] for x in list(q._queue))
-        return sorted(items, key=lambda x: (x["priority"], x["created_at"]))
+            entries.extend((seq, item) for seq, item in list(q._queue))
+        return [item for _, item in sorted(entries, key=lambda pair: (pair[1]["priority"], pair[0]))]
 
     def has_higher_priority(self, priority: int) -> bool:
         return any(not self.queues[p].empty() for p in range(priority))
+
+    async def pause(self) -> None:
+        if self.current is None or self.status not in {"playing", "starting"}:
+            raise HTTPException(409, "There is no active clip to pause")
+        if not self.paused:
+            self.paused = True
+            if self.player:
+                await self.player.pause()
+            self.status = "paused"
+            await self.broadcast({"type": "playback_paused", "item": self.current})
+
+    async def resume(self) -> None:
+        if not self.paused:
+            raise HTTPException(409, "Playback is not paused")
+        if self.player and self.current:
+            await self.player.resume()
+        self.paused = False
+        self.status = "playing" if self.current else "idle"
+        await self.broadcast({"type": "playback_resumed", "item": self.current})
+
+    async def skip(self) -> None:
+        if self.current is None:
+            raise HTTPException(409, "There is no active clip to skip")
+        self.skip_requested.set()
+        self.paused = False
+        await self.broadcast({"type": "playback_skip_requested", "item": self.current})
+
+    async def clear_queue(self) -> int:
+        removed = 0
+        for q in self.queues.values():
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                    q.task_done()
+                    removed += 1
+                except asyncio.QueueEmpty:
+                    break
+        await self.broadcast({"type": "queue_cleared", "removed": removed})
+        return removed
 
     async def run(self) -> None:
         resume_stack: list[dict[str, Any]] = []
         while True:
             item = None
-            if resume_stack:
-                candidate = resume_stack[-1]
-                if not self.has_higher_priority(candidate["priority"]):
-                    item = resume_stack.pop()
+            if resume_stack and not self.has_higher_priority(resume_stack[-1]["priority"]):
+                item = resume_stack.pop()
             if item is None:
                 item = await self.next_item()
             if item is None:
@@ -153,34 +209,48 @@ class Playback:
                     await self.wakeup.wait()
                     continue
 
-            async with self.lock:
-                self.current = item
-                self.status = "starting"
-                self.last_error = None
-            await self.broadcast({"type": "playback_started", "item": item, "engine": "obs" if self.player else "simulation"})
+            self.current = item
+            self.status = "starting"
+            self.last_error = None
+            self.skip_requested.clear()
+            await self.broadcast({"type": "playback_started", "item": item,
+                                  "engine": "obs" if self.player else "simulation"})
 
-            if self.player is None:
-                duration = item.get("duration") or 30.0
-                started = time.monotonic()
-                while time.monotonic() - started < duration:
-                    await asyncio.sleep(0.25)
-                    if item["priority"] > 0 and self.has_higher_priority(item["priority"]):
-                        break
-                interrupted = time.monotonic() - started < duration
-                cursor = time.monotonic() - started
-            else:
-                interrupted = False
-                cursor = 0.0
-                try:
+            interrupted = skipped = False
+            cursor = 0.0
+            try:
+                if self.player is None:
+                    duration = float(item.get("duration") or 30.0)
+                    elapsed = float(item.get("_resume_cursor", 0.0))
                     self.status = "playing"
+                    while elapsed < duration:
+                        if self.skip_requested.is_set():
+                            skipped = True
+                            break
+                        if self.paused:
+                            await asyncio.sleep(0.2)
+                            continue
+                        if item["priority"] > 0 and self.has_higher_priority(item["priority"]):
+                            interrupted, cursor = True, elapsed
+                            break
+                        await asyncio.sleep(0.2)
+                        elapsed += 0.2
+                    cursor = elapsed
+                else:
                     await self.player.play(
                         item["path"],
                         looping=item["asset_type"] == "standby",
                         cursor=float(item.get("_resume_cursor", 0.0)),
                     )
-                    await self.broadcast({"type": "player_connected", "engine": "obs"})
+                    self.status = "playing"
                     while True:
-                        await asyncio.sleep(0.3)
+                        if self.skip_requested.is_set():
+                            await self.player.stop()
+                            skipped = True
+                            break
+                        if self.paused:
+                            await asyncio.sleep(0.2)
+                            continue
                         media = await self.player.status()
                         if item["priority"] > 0 and self.has_higher_priority(item["priority"]):
                             cursor = media["cursor"]
@@ -194,34 +264,35 @@ class Playback:
                             break
                         if state.endswith("UNKNOWN") and time.monotonic() - item["created_at"] > 15:
                             raise RuntimeError("OBS media state is UNKNOWN; verify the configured Media Source")
-                except Exception as exc:
-                    self.last_error = str(exc)
-                    LOG.exception("OBS playback failed for %s", item.get("path"))
+                        await asyncio.sleep(0.3)
+            except Exception as exc:
+                self.last_error = str(exc)
+                self.last_failed_item = dict(item)
+                LOG.exception("Playback failed for %s", item.get("path"))
+                if self.player:
                     try:
                         await self.player.stop()
                     except Exception:
                         LOG.exception("Failed to stop OBS media source after playback error")
-                    await self.broadcast({"type": "playback_error", "item": item, "error": self.last_error})
-                    interrupted = False
+                await self.broadcast({"type": "playback_error", "item": item, "error": self.last_error})
 
-            async with self.lock:
-                if interrupted:
-                    item["_resume_cursor"] = cursor
-                    resume_stack.append(item)
-                elif self.last_error is None:
-                    self.history.insert(0, item)
-                    self.history = self.history[:50]
-                self.current = None
-                self.status = "idle"
-            await self.broadcast({
-                "type": "playback_interrupted" if interrupted else ("playback_error" if self.last_error else "playback_finished"),
-                "item": item,
-                "resume_cursor": cursor if interrupted else None,
-                "error": self.last_error,
-            })
             if interrupted:
-                continue
-            if item["asset_type"] == "standby" and self.player is None:
+                item["_resume_cursor"] = cursor
+                resume_stack.append(item)
+            elif self.last_error is None and not skipped:
+                self.history.insert(0, item)
+                self.history = self.history[:50]
+
+            self.current = None
+            self.paused = False
+            self.status = "idle"
+            self.skip_requested.clear()
+            event_type = "playback_interrupted" if interrupted else (
+                "playback_skipped" if skipped else ("playback_error" if self.last_error else "playback_finished"))
+            await self.broadcast({"type": event_type, "item": item,
+                                  "resume_cursor": cursor if interrupted else None,
+                                  "error": self.last_error})
+            if interrupted or skipped:
                 continue
 
 
@@ -282,23 +353,25 @@ async def lifespan(app: FastAPI):
     yield
     if playback.task:
         playback.task.cancel()
+        try:
+            await playback.task
+        except asyncio.CancelledError:
+            pass
     if playback.player:
         await playback.player.close()
 
 
-app = FastAPI(title="AvatarLive API", version="0.1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app = FastAPI(title="AvatarLive API", version="0.2.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv(
+    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
+    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 
 @app.get("/health")
 def health():
-    return {
-        "status": "ok",
-        "video_generation": False,
-        "media_root": str(MEDIA_ROOT),
-        "playback_engine": "obs" if playback.player else "simulation",
-        "obs_enabled": bool(playback.player),
-    }
+    return {"status": "ok", "video_generation": False, "media_root": str(MEDIA_ROOT),
+            "playback_engine": "obs" if playback.player else "simulation",
+            "obs_enabled": bool(playback.player)}
 
 
 @app.get("/api/assets")
@@ -308,11 +381,7 @@ def assets(asset_type: str | None = None):
 
 @app.post("/api/assets", status_code=201)
 def add_asset(data: AssetIn):
-    path = Path(data.path).expanduser().resolve()
-    if not path.is_file():
-        raise HTTPException(400, "Media file does not exist on the server")
-    if path.suffix.lower() not in {".mp4", ".mkv", ".mov", ".webm", ".avi"}:
-        raise HTTPException(400, "Unsupported video format")
+    path = media_path(data.path)
     asset_id = str(uuid.uuid4())
     try:
         with db() as c:
@@ -321,29 +390,30 @@ def add_asset(data: AssetIn):
                        json.dumps(data.tags, ensure_ascii=False), data.duration, time.time()))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This media path is already registered")
-    return {"id": asset_id, **data.model_dump(), "enabled": True}
+    return {"id": asset_id, **data.model_dump(), "path": str(path), "enabled": True}
 
 
 @app.post("/api/assets/scan")
 def scan_assets():
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
     added = 0
-    extensions = {".mp4", ".mkv", ".mov", ".webm", ".avi"}
     for path in MEDIA_ROOT.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in extensions:
+        if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
             continue
-        relative = path.relative_to(MEDIA_ROOT)
-        parts = relative.parts
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(MEDIA_ROOT)
+        except ValueError:
+            continue
+        parts = path.relative_to(MEDIA_ROOT).parts
         folder = parts[0].lower() if len(parts) > 1 else "other"
         asset_type = folder if folder in ASSET_TYPES else "other"
-        try:
-            with db() as c:
-                c.execute("INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?,1,?)",
-                          (str(uuid.uuid5(uuid.NAMESPACE_URL, str(path))), path.stem, asset_type,
-                           str(path.resolve()), "[]", None, time.time()))
-                added += c.total_changes
-        except sqlite3.Error:
-            LOG.exception("Failed to index %s", path)
+        with db() as c:
+            before = c.total_changes
+            c.execute("INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?,1,?)",
+                      (str(uuid.uuid5(uuid.NAMESPACE_URL, str(resolved))), resolved.stem, asset_type,
+                       str(resolved), "[]", None, time.time()))
+            added += c.total_changes - before
     return {"indexed": added, "media_root": str(MEDIA_ROOT)}
 
 
@@ -358,17 +428,17 @@ async def ingest_event(event: LiveEvent):
     if asset is None:
         await playback.broadcast({"type": "event_unmatched", "event": event.model_dump()})
         return {"accepted": True, "matched": False, "message": "No matching pre-produced asset"}
-    priority = EVENT_PRIORITIES[event.event_type]
-    item = QueueItem(**asset_to_item(asset, priority, event.event_id))
+    item = QueueItem(**asset_to_item(asset, EVENT_PRIORITIES[event.event_type], event.event_id))
     await playback.enqueue(item)
     return {"accepted": True, "matched": True, "queued": item.model_dump()}
 
 
 @app.get("/api/playback")
 def playback_status():
-    return {"status": playback.status, "current": playback.current,
+    return {"status": playback.status, "paused": playback.paused, "current": playback.current,
             "queue": playback.queue_snapshot(), "history": playback.history,
-            "engine": "obs" if playback.player else "scheduler-simulation", "last_error": playback.last_error}
+            "engine": "obs" if playback.player else "scheduler-simulation",
+            "last_error": playback.last_error, "can_retry": playback.last_failed_item is not None}
 
 
 @app.post("/api/playback/queue/{asset_id}")
@@ -382,6 +452,42 @@ async def queue_asset(asset_id: str, priority: int = 1):
     item = QueueItem(**asset_to_item(row, priority))
     await playback.enqueue(item)
     return item
+
+
+@app.post("/api/playback/pause")
+async def pause_playback():
+    await playback.pause()
+    return playback_status()
+
+
+@app.post("/api/playback/resume")
+async def resume_playback():
+    await playback.resume()
+    return playback_status()
+
+
+@app.post("/api/playback/skip")
+async def skip_playback():
+    await playback.skip()
+    return {"accepted": True, "message": "Skip requested"}
+
+
+@app.delete("/api/playback/queue")
+async def clear_queue():
+    return {"removed": await playback.clear_queue()}
+
+
+@app.post("/api/playback/retry")
+async def retry_failed_playback():
+    item = playback.last_failed_item
+    if item is None:
+        raise HTTPException(409, "There is no failed clip to retry")
+    if not Path(item["path"]).is_file():
+        raise HTTPException(410, "The failed media file no longer exists")
+    retry_item = QueueItem(**{**item, "id": str(uuid.uuid4()), "created_at": time.time()})
+    playback.last_failed_item = None
+    await playback.enqueue(retry_item)
+    return {"accepted": True, "queued": retry_item.model_dump()}
 
 
 @app.websocket("/ws")
