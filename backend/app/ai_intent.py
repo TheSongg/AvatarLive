@@ -24,14 +24,22 @@ def ai_intent_status() -> dict[str, Any]:
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     model = os.getenv("OPENAI_MODEL", "").strip()
+    try:
+        threshold = float(os.getenv("AI_CONFIDENCE_THRESHOLD", "0.72"))
+    except ValueError:
+        threshold = 0.72
+    try:
+        timeout = float(os.getenv("AI_REQUEST_TIMEOUT", "12"))
+    except ValueError:
+        timeout = 12.0
     return {
         "enabled": _enabled(),
         "configured": bool(base_url and api_key and model),
-        "base_url": base_url,
+        "base_url_configured": bool(base_url),
         "model": model or None,
         "api_key_configured": bool(api_key),
-        "confidence_threshold": float(os.getenv("AI_CONFIDENCE_THRESHOLD", "0.72")),
-        "timeout_seconds": float(os.getenv("AI_REQUEST_TIMEOUT", "12")),
+        "confidence_threshold": max(0.0, min(1.0, threshold)),
+        "timeout_seconds": max(1.0, min(120.0, timeout)),
     }
 
 
@@ -98,7 +106,7 @@ async def classify_comment(text: str, candidates: list[dict[str, Any]]) -> dict[
         "comment": text[:2000],
         "candidates": safe_candidates,
     }
-    base_url = status["base_url"]
+    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
     endpoint = base_url if base_url.endswith("/chat/completions") else base_url + "/chat/completions"
     headers = {"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '').strip()}",
                "Content-Type": "application/json"}
@@ -118,7 +126,12 @@ async def classify_comment(text: str, candidates: list[dict[str, Any]]) -> dict[
         content = payload["choices"][0]["message"]["content"]
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        raw = json.loads(str(content).strip())
+        content_text = str(content).strip()
+        if content_text.startswith("```"):
+            content_text = content_text.split("\n", 1)[-1]
+            if content_text.endswith("```"):
+                content_text = content_text[:-3].strip()
+        raw = json.loads(content_text)
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
         raise RuntimeError("LLM returned an invalid Chat Completions JSON response") from exc
     if not isinstance(raw, dict):
