@@ -7,6 +7,7 @@ const state = ref<any>({ status: 'connecting', queue: [], history: [] })
 const events = ref<any[]>([])
 const error = ref('')
 const online = ref(false)
+const busy = ref(false)
 
 async function refresh() {
   try {
@@ -23,19 +24,27 @@ async function refresh() {
     error.value = 'Backend unavailable. Check API URL and backend status.'
   }
 }
-async function scan() {
+async function action(path: string, method = 'POST') {
+  if (busy.value) return
+  busy.value = true
   try {
-    const r = await fetch(api + '/api/assets/scan', { method: 'POST' })
-    if (!r.ok) throw new Error(await r.text())
+    const r = await fetch(api + path, { method })
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}))
+      throw new Error(body.detail || body.message || 'Playback action failed')
+    }
     await refresh()
-  } catch (e: any) { error.value = e.message }
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function scan() {
+  await action('/api/assets/scan')
 }
 async function enqueue(id: string) {
-  try {
-    const r = await fetch(api + '/api/playback/queue/' + id, { method: 'POST' })
-    if (!r.ok) throw new Error(await r.text())
-    await refresh()
-  } catch (e: any) { error.value = e.message }
+  await action('/api/playback/queue/' + id)
 }
 const grouped = computed(() => {
   const map: Record<string, any[]> = {}
@@ -53,7 +62,7 @@ onMounted(() => {
       const item = JSON.parse(e.data)
       events.value.unshift(item)
       events.value = events.value.slice(0, 30)
-      if (['playback_started', 'playback_finished', 'playback_interrupted', 'queue_updated'].includes(item.type)) refresh()
+      if (['playback_started', 'playback_finished', 'playback_interrupted', 'playback_skipped', 'queue_updated', 'queue_cleared', 'playback_paused', 'playback_resumed'].includes(item.type)) refresh()
     }
   } catch { /* polling remains available */ }
 })
@@ -81,6 +90,13 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         <div class="panel-head"><div><h2>Now playing</h2><small>Current playback state</small></div><button @click="refresh">Refresh</button></div>
         <div v-if="state.current" class="current"><span class="pulse"></span><div><b>{{ state.current.title }}</b><small>{{ state.current.asset_type }} · priority {{ state.current.priority }}</small></div></div>
         <div v-else class="empty">No active clip</div>
+        <div class="controls">
+          <button :disabled="busy || !state.current || state.paused" @click="action('/api/playback/pause')">Pause</button>
+          <button :disabled="busy || !state.paused" @click="action('/api/playback/resume')">Resume</button>
+          <button :disabled="busy || !state.current" @click="action('/api/playback/skip')">Skip current</button>
+          <button :disabled="busy || !state.queue?.length" @click="action('/api/playback/queue', 'DELETE')">Clear queue</button>
+          <button :disabled="busy || !state.can_retry" @click="action('/api/playback/retry')">Retry failed</button>
+        </div>
         <h3>Playback queue</h3>
         <div v-for="(item, i) in state.queue || []" :key="item.id" class="list-row"><span class="number">{{ i + 1 }}</span><div><b>{{ item.title }}</b><small>{{ item.asset_type }} · P{{ item.priority }}</small></div></div>
         <div v-if="!state.queue?.length" class="empty">Queue is empty</div>
