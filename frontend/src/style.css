@@ -42,3 +42,25 @@
 .preview-detail small{display:block;color:#8292aa;font-size:11px;margin-bottom:6px}
 .preview-detail b{display:block;color:#e8edf6;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:800px){.preview-layout{grid-template-columns:1fr}}
+
+
+/* Single-page operations workspace: keep the preview block intact above the admin area. */
+.admin-heading{display:flex;align-items:center;justify-content:space-between;margin:8px 0 14px;padding:0 2px}
+.admin-heading h2{font:600 19px 'Space Grotesk';margin:0 0 4px}
+.admin-heading small{color:#8292aa;font-size:12px}
+.admin-workspace{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);gap:18px;align-items:start}
+.admin-main,.admin-side{min-width:0}
+.admin-main>.columns{grid-template-columns:minmax(0,1fr);gap:0}
+.admin-main>.columns>.panel{margin-bottom:18px}
+.admin-side .panel{margin-bottom:18px}
+.connection-indicator{font-size:10px;color:#ffc27d;border:1px solid #76552e;border-radius:20px;padding:4px 8px;white-space:nowrap}
+.connection-indicator.connected{color:#65d9a8;border-color:#28634f}
+.connection-meta{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #243147;font-size:11px}
+.connection-meta span{color:#8292aa}
+.connection-meta b{text-align:right;overflow-wrap:anywhere}
+.connection-error{margin-top:10px;color:#ffb8b8;font-size:11px;overflow-wrap:anywhere}
+.admin-side .event{align-items:flex-start}
+.admin-side .event code{min-width:105px;max-width:105px;overflow-wrap:anywhere}
+.admin-side .audit-actions{flex-wrap:wrap}
+@media(max-width:1050px){.admin-workspace{grid-template-columns:minmax(0,1.2fr) minmax(280px,1fr)}}
+@media(max-width:800px){.admin-workspace{grid-template-columns:1fr}.admin-main>.columns{grid-template-columns:1fr}}

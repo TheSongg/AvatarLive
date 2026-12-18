@@ -7,6 +7,7 @@ export const locale = ref<Locale>(saved === 'en' ? 'en' : 'zh-CN')
 
 const zh: Record<string, string> = {
   'LIVE OPERATIONS':'直播运营控制台',
+  'Backend management':'后台管理','Playback, media, rules and live event operations':'播放、素材、规则与直播事件管理','Live platform event source':'直播平台事件来源','Last message':'最近消息时间',
   'Douyin connection':'抖音弹幕连接','Connected':'已连接','Reconnecting':'重连中','Not configured':'未配置','Room':'直播间','Set DOUYINLIVE_ROOM_ID':'请配置直播间 ID',
   'Browser video preview':'浏览器视频预览','Preview of the pre-produced clip selected by the playback scheduler':'预览播放调度器当前选中的预制视频','Paused':'已暂停','Playing':'播放中','Waiting for video':'等待视频','No video is currently scheduled':'当前没有正在播放的视频','The preview will start automatically when a clip enters playback.':'当视频进入播放队列并开始播放时，预览会自动启动。','Browser preview is muted. OBS remains the official live output and handles broadcast audio.':'浏览器预览默认静音。OBS 仍负责正式直播画面和直播音频。','Current clip':'当前视频','Title':'名称','Playback source':'播放来源','Browser preview / simulation':'浏览器预览 / 模拟模式','Priority':'优先级','Preview transport':'预览传输','P0 priority interruption':'P0 高优先级插播',
   'AI-powered digital human live streaming automation':'AI 数字人直播自动化系统',

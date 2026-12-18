@@ -402,6 +402,9 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       <article><span>{{ t('AI intent') }}</span><b>{{ aiStatus.enabled ? (aiStatus.configured ? t('Ready') : t('Configuration missing')) : t('Disabled') }}</b><small>{{ aiStatus.model || t('No model configured') }}</small></article>
       <article><span>{{ t('Douyin connection') }}</span><b>{{ platformStatus.connected ? t('Connected') : (platformStatus.enabled ? t('Reconnecting') : t('Not configured')) }}</b><small>{{ platformStatus.live_id ? t('Room') + ': ' + platformStatus.live_id : t('Set DOUYINLIVE_ROOM_ID') }}</small></article>
     </section>
+    <section class="admin-heading"><div><h2>{{ t('Backend management') }}</h2><small>{{ t('Playback, media, rules and live event operations') }}</small></div></section>
+    <div class="admin-workspace">
+      <div class="admin-main">
     <section class="columns">
       <article class="panel">
         <div class="panel-head"><div><h2>{{ t('Now playing') }}</h2><small>{{ t('Current playback state') }}</small></div><button @click="refresh">{{ t('Refresh') }}</button></div>
@@ -522,6 +525,14 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         </form>
       </div>
     </section>
+      </div>
+      <aside class="admin-side">
+        <section class="panel connection-panel">
+          <div class="panel-head"><div><h2>{{ t('Douyin connection') }}</h2><small>{{ t('Live platform event source') }}</small></div><span class="connection-indicator" :class="{ connected: platformStatus.connected }">{{ platformStatus.connected ? t('Connected') : (platformStatus.enabled ? t('Reconnecting') : t('Not configured')) }}</span></div>
+          <div class="connection-meta"><span>{{ t('Room') }}</span><b>{{ platformStatus.live_id || t('Set DOUYINLIVE_ROOM_ID') }}</b></div>
+          <div class="connection-meta"><span>{{ t('Last message') }}</span><b>{{ platformStatus.last_message_at ? formatTimestamp(platformStatus.last_message_at) : '—' }}</b></div>
+          <div v-if="platformStatus.last_error" class="connection-error">{{ platformStatus.last_error }}</div>
+        </section>
     <section class="panel event-panel"><div class="panel-head"><div><h2>{{ t('Live event feed') }}</h2><small>{{ t('Normalized events and playback notifications') }}</small></div></div>
       <div v-for="(event, i) in events" :key="i" class="event"><code>{{ event.type }}</code><span>{{ event.type === 'platform_event' ? ((event.user_name || t('Unknown user')) + ': ' + (event.text || event.gift_name || event.event_type)) : (event.item?.title || event.event?.text || event.item?.asset_type || 'System event') }}</span></div>
       <div v-if="!events.length" class="empty">{{ t('Waiting for events') }}</div>
@@ -558,6 +569,8 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         <code>#{{ item.id }}</code>
       </div>
       <div v-if="!auditEvents.length && !auditError" class="empty">{{ t('No audit records') }}</div>
+      </aside>
+    </div>
     </section>
     <footer>AvatarLive · Local-first · Pre-produced media playback</footer>
   </main>
