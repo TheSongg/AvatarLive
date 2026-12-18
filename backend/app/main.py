@@ -119,6 +119,11 @@ class Playback:
         self.player = ObsMediaPlayer() if OBS_ENABLED else None
         self.last_error: str | None = None
         self.last_failed_item: dict[str, Any] | None = None
+        self.last_obs_status: dict[str, Any] | None = None
+        self.obs_connected: bool | None = None
+        self.playback_started_at: float | None = None
+        self.obs_start_timeout = max(3.0, float(os.getenv("OBS_START_TIMEOUT", "15")))
+        self.obs_stall_timeout = max(5.0, float(os.getenv("OBS_STALL_TIMEOUT", "30")))
         self.paused = False
         self.skip_requested = asyncio.Event()
 
@@ -219,6 +224,8 @@ class Playback:
             self.current = item
             self.status = "starting"
             self.last_error = None
+            self.last_obs_status = None
+            self.playback_started_at = time.monotonic()
             self.skip_requested.clear()
             await self.broadcast({"type": "playback_started", "item": item,
                                   "engine": "obs" if self.player else "simulation"})
@@ -250,6 +257,9 @@ class Playback:
                         cursor=float(item.get("_resume_cursor", 0.0)),
                     )
                     self.status = "playing"
+                    last_cursor = -1.0
+                    last_progress_at = time.monotonic()
+                    observed_playing = False
                     while True:
                         if self.skip_requested.is_set():
                             await self.player.stop()
@@ -259,18 +269,57 @@ class Playback:
                             await asyncio.sleep(0.2)
                             continue
                         media = await self.player.status()
+                        self.obs_connected = True
+                        self.last_obs_status = media
+                        state = media["state"].upper()
+                        now = time.monotonic()
+                        if state.endswith("PLAYING"):
+                            observed_playing = True
+                        if media["cursor"] > last_cursor + 0.05:
+                            last_cursor = media["cursor"]
+                            last_progress_at = now
                         if item["priority"] > 0 and self.has_higher_priority(item["priority"]):
                             cursor = media["cursor"]
                             await self.player.pause()
                             interrupted = True
                             break
-                        state = media["state"].upper()
                         if state.endswith("ERROR"):
                             raise RuntimeError(f"OBS reported media error for {item['path']}")
-                        if state.endswith("ENDED") or state.endswith("STOPPED"):
+                        if state.endswith("UNKNOWN"):
+                            if self.playback_started_at and now - self.playback_started_at > self.obs_start_timeout:
+                                raise RuntimeError(
+                                    "OBS media state remained UNKNOWN after startup timeout; "
+                                    "verify OBS connection and the configured Media Source"
+                                )
+                        elif state.endswith("OPENING") or state.endswith("BUFFERING"):
+                            if self.playback_started_at and now - self.playback_started_at > self.obs_start_timeout:
+                                raise RuntimeError(
+                                    f"OBS media did not start within {self.obs_start_timeout:.0f}s "
+                                    f"(state={media['state']})"
+                                )
+                        elif state.endswith("ENDED"):
+                            if item["asset_type"] == "standby":
+                                raise RuntimeError("OBS standby media ended although looping is enabled")
                             break
-                        if state.endswith("UNKNOWN") and time.monotonic() - item["created_at"] > 15:
-                            raise RuntimeError("OBS media state is UNKNOWN; verify the configured Media Source")
+                        elif state.endswith("STOPPED"):
+                            if not observed_playing and self.playback_started_at and now - self.playback_started_at < self.obs_start_timeout:
+                                await asyncio.sleep(0.3)
+                                continue
+                            if item["asset_type"] == "standby":
+                                raise RuntimeError("OBS standby media stopped unexpectedly")
+                            if media.get("duration", 0) and media["cursor"] < media["duration"] - 1.0:
+                                raise RuntimeError(
+                                    f"OBS stopped before the clip finished "
+                                    f"({media['cursor']:.1f}/{media['duration']:.1f}s)"
+                                )
+                            break
+                        elif state.endswith("PAUSED"):
+                            if not self.paused:
+                                raise RuntimeError("OBS media became paused outside AvatarLive controls")
+                        elif observed_playing and not self.paused and now - last_progress_at > self.obs_stall_timeout:
+                            raise RuntimeError(
+                                f"OBS media cursor stalled for {self.obs_stall_timeout:.0f}s"
+                            )
                         await asyncio.sleep(0.3)
             except Exception as exc:
                 self.last_error = str(exc)
@@ -291,6 +340,7 @@ class Playback:
                 self.history = self.history[:50]
 
             self.current = None
+            self.playback_started_at = None
             self.paused = False
             self.status = "idle"
             self.skip_requested.clear()
@@ -480,6 +530,8 @@ def playback_status():
     return {"status": playback.status, "paused": playback.paused, "current": playback.current,
             "queue": playback.queue_snapshot(), "history": playback.history,
             "engine": "obs" if playback.player else "scheduler-simulation",
+            "obs_connected": playback.obs_connected,
+            "obs_status": playback.last_obs_status,
             "last_error": playback.last_error, "can_retry": playback.last_failed_item is not None}
 
 
