@@ -7,7 +7,7 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,15 +27,27 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
 EVENT_PRIORITIES = {"gift": 0, "membership": 0, "super_chat": 0, "song_request": 1,
                     "chat": 2, "follow": 2, "like": 2, "join": 2}
+SONG_USER_COOLDOWN = max(0.0, float(os.getenv("SONG_USER_COOLDOWN_SECONDS", "60")))
+SONG_GLOBAL_COOLDOWN = max(0.0, float(os.getenv("SONG_GLOBAL_COOLDOWN_SECONDS", "30")))
+EVENT_AUDIT_RETENTION_DAYS = max(1, int(os.getenv("EVENT_AUDIT_RETENTION_DAYS", "30")))
 ASSET_TYPES = {"song", "welcome", "thanks", "interaction", "standby", "other"}
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi"}
 
 
-def db() -> sqlite3.Connection:
+@contextmanager
+def db():
+    """Yield a SQLite connection and always commit/rollback and close it."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -54,6 +66,16 @@ def init_db() -> None:
                 c.execute(f"ALTER TABLE assets ADD COLUMN {name} {sql_type}")
         c.execute("""CREATE TABLE IF NOT EXISTS seen_events (
             event_id TEXT PRIMARY KEY, created_at REAL NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS event_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
+            platform TEXT NOT NULL, event_type TEXT NOT NULL, user_id TEXT,
+            user_name TEXT, event_key TEXT, decision TEXT NOT NULL,
+            reason TEXT, asset_id TEXT, payload_json TEXT NOT NULL,
+            created_at REAL NOT NULL)""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_event_audit_created ON event_audit(created_at DESC)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_event_audit_event_id ON event_audit(event_id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS event_cooldowns (
+            scope_key TEXT PRIMARY KEY, last_accepted REAL NOT NULL)""")
         c.execute("""CREATE TABLE IF NOT EXISTS playback_queue (
             id TEXT PRIMARY KEY, priority INTEGER NOT NULL, sequence INTEGER NOT NULL,
             item_json TEXT NOT NULL)""")
@@ -112,6 +134,51 @@ class QueueItem(BaseModel):
     source_event: str | None = None
     created_at: float
     duration: float | None = None
+
+
+def normalize_song_key(value: str) -> str:
+    """Normalize a song title for exact deduplication without fuzzy matching."""
+    return " ".join((value or "").split()).casefold()
+
+
+def write_event_audit(c: sqlite3.Connection, event: LiveEvent, decision: str,
+                      reason: str | None = None, asset_id: str | None = None,
+                      event_key: str | None = None, now: float | None = None) -> None:
+    c.execute(
+        """INSERT INTO event_audit
+           (event_id,platform,event_type,user_id,user_name,event_key,decision,
+            reason,asset_id,payload_json,created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (event.event_id, event.platform, event.event_type, event.user_id,
+         event.user_name, event_key, decision, reason, asset_id,
+         json.dumps(event.model_dump(), ensure_ascii=False), now or time.time()),
+    )
+
+
+def check_song_request_cooldown(c: sqlite3.Connection, event: LiveEvent,
+                                song_key: str, now: float) -> str | None:
+    """Return a rejection reason or atomically reserve user/song cooldowns."""
+    scopes: list[tuple[str, float, str]] = []
+    identity = event.user_id or (f"name:{event.user_name.strip().casefold()}" if event.user_name else None)
+    if identity and SONG_USER_COOLDOWN > 0:
+        scopes.append((f"user:{event.platform}:{identity}", SONG_USER_COOLDOWN,
+                       "This user must wait before requesting another song"))
+    if SONG_GLOBAL_COOLDOWN > 0:
+        scopes.append((f"song:{song_key}", SONG_GLOBAL_COOLDOWN,
+                       "This song was requested too recently"))
+    for scope_key, cooldown, reason in scopes:
+        row = c.execute("SELECT last_accepted FROM event_cooldowns WHERE scope_key=?",
+                        (scope_key,)).fetchone()
+        if row and now - float(row["last_accepted"]) < cooldown:
+            remaining = max(1, int(cooldown - (now - float(row["last_accepted"]))))
+            return f"{reason} ({remaining}s remaining)"
+    for scope_key, _, _ in scopes:
+        c.execute(
+            """INSERT INTO event_cooldowns(scope_key,last_accepted) VALUES(?,?)
+               ON CONFLICT(scope_key) DO UPDATE SET last_accepted=excluded.last_accepted""",
+            (scope_key, now),
+        )
+    return None
 
 
 class Playback:
@@ -625,18 +692,59 @@ def scan_assets():
 
 @app.post("/api/events")
 async def ingest_event(event: LiveEvent):
+    now = time.time()
     with db() as c:
         try:
-            c.execute("INSERT INTO seen_events VALUES (?,?)", (event.event_id, time.time()))
+            c.execute("INSERT INTO seen_events VALUES (?,?)", (event.event_id, now))
         except sqlite3.IntegrityError:
+            write_event_audit(c, event, "duplicate", "event_id has already been processed", now=now)
             return {"accepted": False, "duplicate": True}
+
+    event_key = normalize_song_key(event.song_title or event.text) if event.event_type == "song_request" else None
+    if event.event_type == "song_request" and not event_key:
+        with db() as c:
+            write_event_audit(c, event, "rejected", "Song title is empty", event_key=event_key, now=now)
+        return {"accepted": False, "matched": False, "reason": "Song title is empty"}
+
     asset = match_asset(event)
     if asset is None:
+        with db() as c:
+            write_event_audit(c, event, "unmatched", "No matching pre-produced asset", event_key=event_key, now=now)
+            c.execute("DELETE FROM event_audit WHERE created_at < ?", (now - EVENT_AUDIT_RETENTION_DAYS * 86400,))
         await playback.broadcast({"type": "event_unmatched", "event": event.model_dump()})
         return {"accepted": True, "matched": False, "message": "No matching pre-produced asset"}
+
+    if event.event_type == "song_request":
+        with db() as c:
+            reason = check_song_request_cooldown(c, event, event_key, now)
+            if reason:
+                write_event_audit(c, event, "rate_limited", reason, asset["id"], event_key, now)
+                return {"accepted": False, "matched": True, "rate_limited": True, "reason": reason}
+
     item = QueueItem(**asset_to_item(asset, EVENT_PRIORITIES[event.event_type], event.event_id))
     await playback.enqueue(item)
+    with db() as c:
+        write_event_audit(c, event, "queued", asset_id=asset["id"], event_key=event_key, now=now)
+        c.execute("DELETE FROM event_audit WHERE created_at < ?", (now - EVENT_AUDIT_RETENTION_DAYS * 86400,))
+        c.execute("DELETE FROM event_cooldowns WHERE last_accepted < ?", (now - 86400,))
     return {"accepted": True, "matched": True, "queued": item.model_dump()}
+
+
+@app.get("/api/events")
+def event_audit(limit: int = 100, decision: str | None = None):
+    if not 1 <= limit <= 200:
+        raise HTTPException(400, "limit must be between 1 and 200")
+    with db() as c:
+        if decision:
+            rows = c.execute("SELECT * FROM event_audit WHERE decision=? ORDER BY id DESC LIMIT ?", (decision, limit)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM event_audit ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [{
+        "id": row["id"], "event_id": row["event_id"], "platform": row["platform"],
+        "event_type": row["event_type"], "user_id": row["user_id"], "user_name": row["user_name"],
+        "event_key": row["event_key"], "decision": row["decision"], "reason": row["reason"],
+        "asset_id": row["asset_id"], "created_at": row["created_at"], "payload": json.loads(row["payload_json"]),
+    } for row in rows]
 
 
 @app.get("/api/playback")

@@ -268,5 +268,62 @@ class PlaybackPersistenceTests(unittest.TestCase):
         self.assertEqual(second.queue_snapshot()[0]["title"], "gift")
 
 
+class EventProcessingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.original_db = main.DB_PATH
+        self.original_playback = main.playback
+        self.original_user_cooldown = main.SONG_USER_COOLDOWN
+        self.original_global_cooldown = main.SONG_GLOBAL_COOLDOWN
+        main.DB_PATH = Path(self.temp.name) / "events.db"
+        main.SONG_USER_COOLDOWN = 60.0
+        main.SONG_GLOBAL_COOLDOWN = 30.0
+        main.init_db()
+        main.playback = main.Playback()
+        with main.db() as c:
+            for asset_id, title in [("song-a", "晴天"), ("song-b", "稻香")]:
+                c.execute(
+                    """INSERT INTO assets
+                       (id,title,asset_type,path,tags,duration,enabled,created_at)
+                       VALUES (?,?, 'song', ?, '[]', 180, 1, ?)""",
+                    (asset_id, title, f"/media/{asset_id}.mp4", 1.0),
+                )
+
+    def tearDown(self):
+        main.DB_PATH = self.original_db
+        main.playback = self.original_playback
+        main.SONG_USER_COOLDOWN = self.original_user_cooldown
+        main.SONG_GLOBAL_COOLDOWN = self.original_global_cooldown
+        self.temp.cleanup()
+
+    def event(self, event_id, user_id, song):
+        return main.LiveEvent(event_id=event_id, platform="test", event_type="song_request",
+                              user_id=user_id, user_name=user_id, song_title=song)
+
+    def test_event_idempotency_and_audit_log(self):
+        event = self.event("event-1", "user-1", "晴天")
+        first = asyncio.run(main.ingest_event(event))
+        duplicate = asyncio.run(main.ingest_event(event))
+        self.assertTrue(first["accepted"])
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(len(main.playback.queue_snapshot()), 1)
+        decisions = [row["decision"] for row in main.event_audit(limit=10)]
+        self.assertEqual(decisions, ["duplicate", "queued"])
+
+    def test_song_request_user_and_global_cooldowns(self):
+        first = asyncio.run(main.ingest_event(self.event("event-1", "user-1", "晴天")))
+        same_user = asyncio.run(main.ingest_event(self.event("event-2", "user-1", "稻香")))
+        same_song = asyncio.run(main.ingest_event(self.event("event-3", "user-2", "晴天")))
+        self.assertTrue(first["accepted"])
+        self.assertTrue(same_user["rate_limited"])
+        self.assertTrue(same_song["rate_limited"])
+        self.assertEqual(len(main.playback.queue_snapshot()), 1)
+        decisions = [row["decision"] for row in main.event_audit(limit=10)]
+        self.assertEqual(decisions.count("rate_limited"), 2)
+
+    def test_song_key_normalizes_case_and_whitespace(self):
+        self.assertEqual(main.normalize_song_key("  Hello   WORLD "), "hello world")
+
+
 if __name__ == "__main__":
     unittest.main()

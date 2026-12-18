@@ -34,7 +34,8 @@
 - [ ] Platform adapter interface and normalized event schema.
 - [ ] Douyin connector after protocol/authentication and platform policy review.
 - [ ] YouTube Live connector using supported official APIs.
-- [ ] Reconnect handling, event deduplication, rate limits, and event audit log.
+- [x] Event ID deduplication, persistent event audit log, and song-request rate limits.
+- [ ] Platform reconnect handling and adapter-level rate limits.
 - [ ] Per-platform feature capability map (chat, gift, membership, follow, etc.).
 
 ## Milestone 3 — AI-assisted interaction

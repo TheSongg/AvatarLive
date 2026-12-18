@@ -58,7 +58,8 @@ FastAPI control API ── WebSocket ── Vue dashboard
 
 ## Current implementation
 
-- FastAPI backend, SQLite media catalog, event ingestion, idempotency, and WebSocket updates.
+- FastAPI backend, SQLite media catalog, normalized event ingestion, persistent event audit, idempotency, and WebSocket updates.
+- Song request protection: per-user cooldown and global same-song cooldown, configurable through environment variables.
 - FFprobe-backed media validation and metadata indexing (duration, resolution, frame rate, codecs, file size), plus title/tag matching.
 - Priority scheduler with P0 preemption, cursor-based resume, and standby looping.
 - SQLite-backed playback queue and restart recovery for pending, interrupted, and active clips.
@@ -99,6 +100,10 @@ python scripts/send_demo_event.py --type song_request --song "晴天"
 ### Enable OBS playback
 
 OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it.
+
+### Event processing
+
+Event decisions are recorded in SQLite and can be inspected through `GET /api/events?limit=100` (optionally filter with `decision=queued`, `rate_limited`, `unmatched`, or `duplicate`). Song requests use a 60-second per-user cooldown and a 30-second global same-song cooldown by default. Configure `SONG_USER_COOLDOWN_SECONDS`, `SONG_GLOBAL_COOLDOWN_SECONDS`, and `EVENT_AUDIT_RETENTION_DAYS` in `.env`; set a cooldown to `0` to disable it. See [docs/EVENT_PROCESSING.md](docs/EVENT_PROCESSING.md) for behavior and response semantics.
 
 ### Playback controls
 
