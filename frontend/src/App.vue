@@ -8,6 +8,7 @@ const events = ref<any[]>([])
 const error = ref('')
 const online = ref(false)
 const busy = ref(false)
+const scanReport = ref<any>(null)
 
 async function refresh() {
   try {
@@ -41,7 +42,20 @@ async function action(path: string, method = 'POST') {
   }
 }
 async function scan() {
-  await action('/api/assets/scan')
+  if (busy.value) return
+  busy.value = true
+  scanReport.value = null
+  try {
+    const r = await fetch(api + '/api/assets/scan', { method: 'POST' })
+    const body = await r.json()
+    if (!r.ok) throw new Error(body.detail || 'Media scan failed')
+    scanReport.value = body
+    await refresh()
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
 }
 async function enqueue(id: string) {
   await action('/api/playback/queue/' + id)
@@ -103,10 +117,12 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       </article>
       <article class="panel">
         <div class="panel-head"><div><h2>Media library</h2><small>Pre-produced digital-human clips</small></div><button class="primary" @click="scan">Scan media</button></div>
+        <div v-if="scanReport" class="scan-report">Scan complete: {{ scanReport.scanned }} checked · {{ scanReport.indexed }} added · {{ scanReport.skipped?.length || 0 }} invalid</div>
+        <div v-if="scanReport?.skipped?.length" class="scan-errors"><div v-for="failure in scanReport.skipped" :key="failure.path">{{ failure.path }} — {{ failure.reason }}</div></div>
         <div v-for="(items, type) in grouped" :key="type">
           <h3 class="group-title">{{ type }} <span>{{ items.length }}</span></h3>
           <div v-for="asset in items" :key="asset.id" class="list-row">
-            <div class="asset-icon">▶</div><div class="grow"><b>{{ asset.title }}</b><small>{{ asset.path }}</small></div>
+            <div class="asset-icon">▶</div><div class="grow"><b>{{ asset.title }}</b><small>{{ asset.path }}</small><small>{{ asset.width || '—' }}×{{ asset.height || '—' }} · {{ asset.fps || '—' }} fps · {{ asset.duration ? Math.round(asset.duration) + 's' : 'duration unknown' }} · {{ asset.video_codec || 'codec unknown' }}{{ asset.has_audio === false ? ' · no audio' : '' }}</small></div>
             <button @click="enqueue(asset.id)">Queue</button>
           </div>
         </div>
