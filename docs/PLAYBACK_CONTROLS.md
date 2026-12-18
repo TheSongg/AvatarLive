@@ -57,3 +57,13 @@ curl -X POST http://localhost:8000/api/playback/retry
 - Resume accuracy depends on OBS decoder seek behavior and the media container/keyframes.
 - In simulation mode, controls affect scheduler timing only and do not output video.
 - Validate all controls with a real OBS instance before production streaming.
+
+
+## OBS connection recovery and watchdogs
+
+- OBS requests are retried once after discarding a failed WebSocket client and reconnecting.
+- `OBS_START_TIMEOUT` controls how long OBS may remain in UNKNOWN/OPENING/BUFFERING before a clip is marked failed (default 15 seconds).
+- `OBS_STALL_TIMEOUT` controls the maximum time without media-cursor progress after playback has begun (default 30 seconds).
+- The playback status response exposes `obs_connected` and the most recently observed `obs_status` for diagnosis.
+- A standby asset is expected to loop continuously. An OBS ENDED/STOPPED state for standby is treated as a playback failure rather than silently leaving the stream without standby video.
+- Reconnection is best-effort: an OBS server outage longer than the request retry window still fails the current clip, records it as the most recent failure, and allows the scheduler to continue.
