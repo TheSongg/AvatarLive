@@ -64,3 +64,72 @@
 .admin-side .audit-actions{flex-wrap:wrap}
 @media(max-width:1050px){.admin-workspace{grid-template-columns:minmax(0,1.2fr) minmax(280px,1fr)}}
 @media(max-width:800px){.admin-workspace{grid-template-columns:1fr}.admin-main>.columns{grid-template-columns:1fr}}
+
+
+/* Fixed single-viewport console: preview centered, operations surrounding it. */
+html,body,#app{height:100%;min-height:0}
+body{overflow:hidden}
+.shell{width:100%;max-width:none;height:100dvh;min-height:0;margin:0;padding:12px 14px;display:flex;flex-direction:column;overflow:hidden;gap:8px}
+.top{flex:none;margin:0;min-height:48px;align-items:center}
+.brand h1{font-size:27px;margin:0 0 2px}
+.brand p{font-size:11px;margin:0;color:#8d9bb1}
+.top-actions{gap:9px}
+.notice{flex:none;margin:0;padding:8px 12px;font-size:11px}
+.error{flex:none;margin:0;padding:7px 10px;font-size:11px}
+.dashboard-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(245px,.82fr) minmax(420px,1.55fr) minmax(280px,.92fr);grid-template-rows:minmax(0,1fr) minmax(190px,.62fr);grid-template-areas:"left center right" "media rules rules";gap:10px;overflow:hidden}
+.stats,.admin-heading{display:none!important}
+.preview-layout{grid-area:center;display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,.34fr);gap:10px;min-height:0;min-width:0;margin:0;align-items:stretch}
+.preview-panel,.preview-details{margin:0;min-height:0;overflow:hidden;padding:13px}
+.preview-panel{display:flex;flex-direction:column}
+.preview-panel .panel-head{margin-bottom:9px}
+.preview-panel .panel-head h2{font-size:16px}
+.preview-panel .panel-head small{font-size:10px}
+.preview-screen{flex:1;min-height:0;aspect-ratio:auto}
+.preview-footnote{font-size:10px;margin-top:7px}
+.preview-details h2{font-size:15px;margin-bottom:6px}
+.preview-detail{padding:9px 0}
+.preview-detail small{font-size:10px;margin-bottom:4px}
+.preview-detail b{font-size:11px}
+.admin-workspace,.admin-main,.columns{display:contents}
+.admin-main>.columns>.panel:first-child{grid-area:left;min-height:0;overflow:auto;margin:0;padding:14px}
+.admin-main>.columns>.panel:nth-child(2){grid-area:media;min-height:0;overflow:auto;margin:0;padding:13px}
+.admin-main>.rules-panel{grid-area:rules;min-height:0;overflow:auto;margin:0;padding:13px}
+.admin-side{grid-area:right;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:0}
+.admin-side>.panel{flex:none;margin:0 0 9px;padding:12px}
+.admin-side .panel-head{margin-bottom:9px}
+.admin-side .panel h2{font-size:15px}
+.admin-side .event{padding:7px 0;font-size:11px}
+.admin-side .audit-row{padding:8px 0}
+.admin-side .audit-row small{font-size:10px}
+.panel h3{margin:14px 0 8px}
+.list-row{gap:8px;padding:8px 0;flex-wrap:wrap}
+.list-row small{font-size:10px}
+.asset-controls button{padding:5px 7px;font-size:10px}
+.rule-row{padding:8px 0}
+.rule-form{padding:11px;gap:8px}
+.rule-form label{font-size:10px}
+.rule-form input,.rule-form select,.rule-form textarea{padding:7px;font-size:11px}
+.rules-layout{grid-template-columns:minmax(0,1.15fr) minmax(240px,.85fr);gap:12px}
+footer{display:none}
+@media(max-width:1050px){
+  .dashboard-grid{grid-template-columns:minmax(220px,.8fr) minmax(360px,1.35fr) minmax(240px,.85fr);gap:7px}
+  .preview-layout{grid-template-columns:minmax(0,1fr) 135px}
+}
+@media(max-width:800px){
+  body{overflow:auto}
+  .shell{height:auto;min-height:100dvh;overflow:visible;padding:12px}
+  .dashboard-grid{display:flex;flex-direction:column;overflow:visible}
+  .preview-layout{display:grid;grid-template-columns:1fr;min-height:0}
+  .preview-screen{aspect-ratio:16/9;flex:none}
+  .admin-workspace,.admin-main,.columns{display:contents}
+  .admin-main>.columns>.panel:first-child,.admin-main>.columns>.panel:nth-child(2),.admin-main>.rules-panel,.admin-side{width:100%;max-height:none;overflow:visible}
+  .admin-side{display:flex}
+  .rules-layout{grid-template-columns:1fr}
+  .top{flex-direction:row;align-items:center}
+}
+@media(max-height:760px) and (min-width:801px){
+  .dashboard-grid{grid-template-rows:minmax(0,1fr) minmax(160px,.55fr)}
+  .preview-panel,.preview-details{padding:10px}
+  .preview-detail{padding:6px 0}
+  .notice{padding:6px 10px}
+}

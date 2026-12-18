@@ -347,12 +347,13 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
 <template>
   <main class="shell">
     <header class="top">
-      <div><div class="eyebrow">{{ t('LIVE OPERATIONS') }}</div><h1>AvatarLive</h1><p>{{ t('AI-powered digital human live streaming automation') }}</p></div>
+      <div class="brand"><h1>AvatarLive</h1><p>{{ t('AI-powered digital human live streaming automation') }}</p></div>
       <div class="top-actions"><div class="language-switch"><button :class="{ selected: locale === 'zh-CN' }" @click="setLocale('zh-CN')">中文</button><button :class="{ selected: locale === 'en' }" @click="setLocale('en')">EN</button></div><div class="status" :class="{ online }"><i></i>{{ online ? t('Backend connected') : t('Disconnected') }}</div></div>
     </header>
     <div class="notice"><strong>{{ t('Pre-produced media only.') }}</strong> {{ t('This release plays existing digital-human video files. It does not generate video in real time.') }}</div>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="state.last_error" class="error">{{ t('Player error:') }} {{ state.last_error }}</p>
+    <div class="dashboard-grid">
     <section class="preview-layout">
       <article class="panel preview-panel">
         <div class="panel-head">
@@ -571,6 +572,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       <div v-if="!auditEvents.length && !auditError" class="empty">{{ t('No audit records') }}</div>
     </section>
       </aside>
+    </div>
     </div>
     <footer>AvatarLive · Local-first · Pre-produced media playback</footer>
   </main>
