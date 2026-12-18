@@ -8,7 +8,7 @@ All endpoints operate on the single active playback worker and one configured OB
 GET /api/playback
 ```
 
-The response includes `status`, `paused`, `current`, `queue`, `history`, `engine`, `last_error`, and `can_retry`.
+The response includes `status`, `paused`, `current`, `current_cursor`, `queue`, `history`, `engine`, `obs_connected`, `obs_status`, `last_error`, and `can_retry`.
 
 ## Controls
 
