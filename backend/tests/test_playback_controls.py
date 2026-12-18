@@ -211,5 +211,62 @@ class PlaybackPersistenceTests(unittest.TestCase):
         self.assertEqual(second.resume_stack, [])
 
 
+    def test_clear_queue_preserves_interrupted_resume_stack_after_restart(self):
+        first = main.Playback()
+        interrupted = self.make_item("interrupted", priority=1, cursor=24.0)
+        first.resume_stack.append(interrupted)
+        first.queues[1].put_nowait((1, self.make_item("waiting")))
+        first.sequence = 1
+
+        async def clear():
+            await first.clear_queue()
+        asyncio.run(clear())
+
+        second = main.Playback()
+        restored = second.restore_runtime()
+        self.assertEqual(restored["queued"], 0)
+        self.assertEqual(restored["resume"], 1)
+        self.assertEqual(second.resume_stack[0]["id"], "interrupted")
+        self.assertEqual(second.resume_stack[0]["_resume_cursor"], 24.0)
+
+    def test_same_priority_fifo_continues_after_restart(self):
+        async def scenario():
+            first = main.Playback()
+            await first.enqueue(main.QueueItem(**self.make_item("song-a")))
+            await first.enqueue(main.QueueItem(**self.make_item("song-b")))
+            second = main.Playback()
+            second.restore_runtime()
+            await second.enqueue(main.QueueItem(**self.make_item("song-c")))
+            self.assertEqual(
+                [item["title"] for item in second.queue_snapshot()],
+                ["song-a", "song-b", "song-c"],
+            )
+        asyncio.run(scenario())
+
+    def test_completed_current_item_is_not_restored(self):
+        first = main.Playback()
+        first.current = None
+        first.current_cursor = 0.0
+        first.persist_runtime()
+
+        second = main.Playback()
+        restored = second.restore_runtime()
+        self.assertEqual(restored, {"queued": 0, "resume": 0})
+        self.assertIsNone(second.current)
+        self.assertEqual(second.resume_stack, [])
+
+    def test_priority_zero_queue_remains_ahead_of_interrupted_work_after_restart(self):
+        first = main.Playback()
+        first.resume_stack.append(self.make_item("interrupted", priority=1, cursor=18.0))
+        first.queues[0].put_nowait((1, self.make_item("gift", priority=0)))
+        first.sequence = 1
+        first.persist_runtime()
+
+        second = main.Playback()
+        second.restore_runtime()
+        self.assertTrue(second.has_higher_priority(second.resume_stack[-1]["priority"]))
+        self.assertEqual(second.queue_snapshot()[0]["title"], "gift")
+
+
 if __name__ == "__main__":
     unittest.main()
