@@ -32,7 +32,7 @@ async function refresh() {
     error.value = ''
   } catch {
     online.value = false
-    error.value = 't('Backend unavailable. Check API URL and backend status.')'
+    error.value = t('Backend unavailable. Check API URL and backend status.')
   }
 }
 async function action(path: string, method = 'POST') {
@@ -194,7 +194,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       <div><div class="eyebrow">{{ t('LIVE OPERATIONS') }}</div><h1>AvatarLive</h1><p>{{ t('AI-powered digital human live streaming automation') }}</p></div>
       <div class="top-actions"><div class="language-switch"><button :class="{ selected: locale === 'zh-CN' }" @click="setLocale('zh-CN')">中文</button><button :class="{ selected: locale === 'en' }" @click="setLocale('en')">EN</button></div><div class="status" :class="{ online }"><i></i>{{ online ? t('Backend connected') : t('Disconnected') }}</div></div>
     </header>
-    <div class="notice"><strong>{{ t('Pre-produced media only.') }}</strong> This release plays existing digital-human video files. It does not generate video in real time.</div>
+    <div class="notice"><strong>{{ t('Pre-produced media only.') }}</strong> {{ t('This release plays existing digital-human video files. It does not generate video in real time.') }}</div>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="state.last_error" class="error">{{ t('Player error:') }} {{ state.last_error }}</p>
     <section class="stats">
@@ -244,23 +244,23 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
           <div v-for="rule in rules" :key="rule.id" class="rule-row">
             <div class="grow">
               <b>{{ rule.name }}</b>
-              <small>{{ rule.platform || 'All platforms' }} · {{ rule.event_type }} → {{ rule.asset_type }} · P{{ rule.playback_priority }}</small>
-              <small v-if="Object.keys(rule.conditions || {}).length">Conditions: {{ JSON.stringify(rule.conditions) }}</small>
-              <small v-if="rule.asset_tags?.length">Required tags: {{ rule.asset_tags.join(', ') }}</small>
+              <small>{{ rule.platform || t('All platforms') }} · {{ rule.event_type }} → {{ rule.asset_type }} · P{{ rule.playback_priority }}</small>
+              <small v-if="Object.keys(rule.conditions || {}).length">{{ t('Conditions:') }} {{ JSON.stringify(rule.conditions) }}</small>
+              <small v-if="rule.asset_tags?.length">{{ t('Required tags:') }} {{ rule.asset_tags.join(', ') }}</small>
             </div>
-            <span class="rule-state" :class="{ disabled: !rule.enabled }">{{ rule.enabled ? 'Enabled' : 'Disabled' }}</span>
+            <span class="rule-state" :class="{ disabled: !rule.enabled }">{{ rule.enabled ? t('Enabled') : t('Disabled') }}</span>
             <button :disabled="busy" @click="editRule(rule)">{{ t('Edit') }}</button>
-            <button :disabled="busy" @click="toggleRule(rule)">{{ rule.enabled ? 'Disable' : 'Enable' }}</button>
+            <button :disabled="busy" @click="toggleRule(rule)">{{ rule.enabled ? t('Disable') : t('Enable') }}</button>
             <button v-if="!rule.id.startsWith('builtin:')" :disabled="busy" @click="deleteRule(rule)">{{ t('Delete') }}</button>
             <small v-else class="built-in">{{ t('Built-in') }}</small>
           </div>
           <div v-if="!rules.length" class="empty">{{ t('No event rules loaded') }}</div>
         </div>
         <form class="rule-form" @submit.prevent="saveRule">
-          <h3>{{ editingRuleId ? 'Edit rule' : 'Create rule' }}</h3>
+          <h3>{{ editingRuleId ? t('Edit rule') : t('Create rule') }}</h3>
           <label>{{ t('Rule name') }}<input v-model="ruleForm.name" required maxlength="120" :placeholder="t('High value gift thanks')"></label>
           <div class="form-pair">
-            <label>Event type
+            <label>{{ t('Event type') }}
               <select v-model="ruleForm.event_type">
                 <option value="gift">{{ t('Gift') }}</option><option value="membership">{{ t('Paid membership') }}</option>
                 <option value="fan_club_join">{{ t('Fan club join') }}</option><option value="super_chat">{{ t('Super chat') }}</option>
@@ -273,14 +273,14 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
           <label>{{ t('Conditions JSON') }}<textarea v-model="ruleForm.conditions" rows="4" spellcheck="false"></textarea></label>
           <small class="form-hint">{{ t('Keys: gift_name, membership_kind, membership_level, min_amount, max_amount, min_gift_count, text_contains.') }}</small>
           <div class="form-pair">
-            <label>Asset type
+            <label>{{ t('Asset type') }}
               <select v-model="ruleForm.asset_type">
                 <option value="thanks">{{ t('Thanks') }}</option><option value="welcome">{{ t('Welcome') }}</option>
                 <option value="interaction">{{ t('Interaction') }}</option><option value="song">{{ t('Song') }}</option>
                 <option value="other">{{ t('Other') }}</option><option value="standby">{{ t('Standby') }}</option>
               </select>
             </label>
-            <label>Playback priority
+            <label>{{ t('Playback priority') }}
               <select v-model.number="ruleForm.playback_priority">
                 <option :value="0">{{ t('P0 · Highest') }}</option><option :value="1">{{ t('P1') }}</option>
                 <option :value="2">{{ t('P2') }}</option><option :value="3">{{ t('P3 · Lowest') }}</option>
@@ -289,9 +289,9 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
           </div>
           <label>{{ t('Required asset tags') }}<input v-model="ruleForm.asset_tags" :placeholder="t('rocket, premium')"></label>
           <label>{{ t('Rule order') }}<input v-model.number="ruleForm.rule_order" type="number"></label>
-          <label class="check-label"><input v-model="ruleForm.enabled" type="checkbox"> Enabled</label>
+          <label class="check-label"><input v-model="ruleForm.enabled" type="checkbox">{{ t('Enabled') }}</label>
           <div class="form-actions">
-            <button class="primary" type="submit" :disabled="busy">{{ editingRuleId ? 'Save changes' : 'Create rule' }}</button>
+            <button class="primary" type="submit" :disabled="busy">{{ editingRuleId ? t('Save changes') : t('Create rule') }}</button>
             <button type="button" @click="resetRule">{{ t('Reset') }}</button>
           </div>
         </form>
