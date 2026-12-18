@@ -296,8 +296,8 @@ class EventProcessingTests(unittest.TestCase):
         main.SONG_GLOBAL_COOLDOWN = self.original_global_cooldown
         self.temp.cleanup()
 
-    def event(self, event_id, user_id, song):
-        return main.LiveEvent(event_id=event_id, platform="test", event_type="song_request",
+    def event(self, event_id, user_id, song, platform="test"):
+        return main.LiveEvent(event_id=event_id, platform=platform, event_type="song_request",
                               user_id=user_id, user_name=user_id, song_title=song)
 
     def test_event_idempotency_and_audit_log(self):
@@ -323,6 +323,23 @@ class EventProcessingTests(unittest.TestCase):
 
     def test_song_key_normalizes_case_and_whitespace(self):
         self.assertEqual(main.normalize_song_key("  Hello   WORLD "), "hello world")
+
+    def test_same_song_cooldown_is_scoped_to_platform(self):
+        first = asyncio.run(main.ingest_event(self.event("event-1", "user-1", "晴天", "douyin")))
+        second = asyncio.run(main.ingest_event(self.event("event-2", "user-2", "晴天", "youtube")))
+        self.assertTrue(first["accepted"])
+        self.assertTrue(second["accepted"])
+        self.assertEqual(len(main.playback.queue_snapshot()), 2)
+
+    def test_audit_retention_prunes_old_records(self):
+        old_event = self.event("old-event", "user-old", "晴天")
+        with main.db() as c:
+            main.write_event_audit(c, old_event, "queued", now=1.0)
+        new_event = self.event("new-event", "user-new", "稻香")
+        with main.db() as c:
+            main.write_event_audit(c, new_event, "queued")
+            count = c.execute("SELECT COUNT(*) AS n FROM event_audit").fetchone()["n"]
+        self.assertEqual(count, 1)
 
 
 if __name__ == "__main__":

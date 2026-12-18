@@ -25,7 +25,7 @@ curl "http://localhost:8000/api/events?decision=rate_limited&limit=50"
 Only matched song requests reserve cooldowns:
 
 - Per-user cooldown: 60 seconds by default, across different song titles.
-- Global same-song cooldown: 30 seconds by default, across users.
+- Global same-song cooldown: 30 seconds by default, across users on the same platform; Douyin and YouTube cooldowns are independent.
 - Song keys are normalized by trimming, collapsing whitespace, and case-folding. This is exact normalized matching for throttling; it does not replace asset matching.
 
 Configure in `.env`:

@@ -153,6 +153,8 @@ def write_event_audit(c: sqlite3.Connection, event: LiveEvent, decision: str,
          event.user_name, event_key, decision, reason, asset_id,
          json.dumps(event.model_dump(), ensure_ascii=False), now or time.time()),
     )
+    cutoff = (now or time.time()) - EVENT_AUDIT_RETENTION_DAYS * 86400
+    c.execute("DELETE FROM event_audit WHERE created_at < ?", (cutoff,))
 
 
 def check_song_request_cooldown(c: sqlite3.Connection, event: LiveEvent,
@@ -164,7 +166,7 @@ def check_song_request_cooldown(c: sqlite3.Connection, event: LiveEvent,
         scopes.append((f"user:{event.platform}:{identity}", SONG_USER_COOLDOWN,
                        "This user must wait before requesting another song"))
     if SONG_GLOBAL_COOLDOWN > 0:
-        scopes.append((f"song:{song_key}", SONG_GLOBAL_COOLDOWN,
+        scopes.append((f"song:{event.platform}:{song_key}", SONG_GLOBAL_COOLDOWN,
                        "This song was requested too recently"))
     for scope_key, cooldown, reason in scopes:
         row = c.execute("SELECT last_accepted FROM event_cooldowns WHERE scope_key=?",
