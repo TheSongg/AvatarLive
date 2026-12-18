@@ -431,16 +431,21 @@ def scan_assets():
         folder = parts[0].lower() if len(parts) > 1 else "other"
         asset_type = folder if folder in ASSET_TYPES else "other"
         with db() as c:
-            before = c.total_changes
-            c.execute("""INSERT OR IGNORE INTO assets
+            exists = c.execute("SELECT 1 FROM assets WHERE path=?", (str(resolved),)).fetchone()
+            c.execute("""INSERT INTO assets
                 (id,title,asset_type,path,tags,duration,enabled,created_at,
                  width,height,fps,video_codec,audio_codec,size_bytes)
-                VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?,?)""",
+                VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?,?)
+                ON CONFLICT(path) DO UPDATE SET
+                    duration=excluded.duration, width=excluded.width, height=excluded.height,
+                    fps=excluded.fps, video_codec=excluded.video_codec,
+                    audio_codec=excluded.audio_codec, size_bytes=excluded.size_bytes""",
                 (str(uuid.uuid5(uuid.NAMESPACE_URL, str(resolved))), resolved.stem, asset_type,
                  str(resolved), "[]", metadata["duration"], time.time(),
                  metadata["width"], metadata["height"], metadata["fps"],
                  metadata["video_codec"], metadata["audio_codec"], metadata["size_bytes"]))
-            added += c.total_changes - before
+            if not exists:
+                added += 1
     return {"scanned": scanned, "indexed": added, "skipped": skipped,
             "media_root": str(MEDIA_ROOT)}
 
