@@ -12,6 +12,8 @@
 - [x] Priority interruption, cursor capture, resume, and standby looping.
 - [x] Manual playback controls: pause, resume, skip, clear queue, and retry failed clip.
 - [x] Restrict registered media paths to AVATARLIVE_MEDIA to prevent arbitrary file playback.
+- [x] OBS WebSocket reconnect retry, playback startup timeout, and stalled-cursor watchdog.
+- [x] Persist pending queue, interrupted clips, active item, and playback cursor in SQLite for restart recovery.
 - [x] Dashboard controls for playback operations.
 - [ ] Validate playback and resume behavior against a real OBS instance.
 - [ ] Add automated backend and OBS integration tests.
