@@ -1,5 +1,7 @@
 # AvatarLive
 
+[简体中文](README.zh-CN.md) | **English**
+
 **AI-powered digital human live streaming automation**
 
 AvatarLive is an event-driven live-stream automation platform built around **pre-produced digital-human videos**. It connects live-platform events to a searchable media library, applies configurable interaction rules, schedules video playback, and sends the output to OBS for streaming.
