@@ -16,10 +16,13 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .obs_player import ObsMediaPlayer
+
 ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
 MEDIA_ROOT = Path(os.getenv("AVATARLIVE_MEDIA", str(ROOT / "media"))).resolve()
 DB_PATH = Path(os.getenv("AVATARLIVE_DB", str(ROOT / "avatarlive.db")))
 STANDBY_INTERVAL = float(os.getenv("STANDBY_INTERVAL", "2"))
+OBS_ENABLED = os.getenv("OBS_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 LOG = logging.getLogger("avatarlive")
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
@@ -90,6 +93,8 @@ class Playback:
         self.wakeup = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
+        self.player = ObsMediaPlayer() if OBS_ENABLED else None
+        self.last_error: str | None = None
 
     async def broadcast(self, event: dict[str, Any]) -> None:
         stale = []
@@ -122,9 +127,19 @@ class Playback:
             items.extend(x[1] for x in list(q._queue))
         return sorted(items, key=lambda x: (x["priority"], x["created_at"]))
 
+    def has_higher_priority(self, priority: int) -> bool:
+        return any(not self.queues[p].empty() for p in range(priority))
+
     async def run(self) -> None:
+        resume_stack: list[dict[str, Any]] = []
         while True:
-            item = await self.next_item()
+            item = None
+            if resume_stack:
+                candidate = resume_stack[-1]
+                if not self.has_higher_priority(candidate["priority"]):
+                    item = resume_stack.pop()
+            if item is None:
+                item = await self.next_item()
             if item is None:
                 standby = find_standby()
                 if standby:
@@ -137,37 +152,75 @@ class Playback:
                     await self.broadcast({"type": "playback_idle"})
                     await self.wakeup.wait()
                     continue
+
             async with self.lock:
                 self.current = item
-                self.status = "playing"
-            await self.broadcast({"type": "playback_started", "item": item})
-            # MVP simulation keeps the scheduling loop testable without a local media
-            # device. A real output driver is selected through the player abstraction
-            # in the next milestone; no video is generated here.
-            duration = item.get("duration") or 30.0
-            if item["asset_type"] == "standby":
-                duration = min(duration, 30.0)
-            started = time.monotonic()
-            while time.monotonic() - started < duration:
-                await asyncio.sleep(0.25)
-                # Higher-priority queue items interrupt current playback at this
-                # scheduling boundary. Player drivers will implement seek/resume.
-                if item["priority"] > 0 and any(not q.empty() for p, q in self.queues.items() if p < item["priority"]):
-                    break
-            interrupted = time.monotonic() - started < duration
+                self.status = "starting"
+                self.last_error = None
+            await self.broadcast({"type": "playback_started", "item": item, "engine": "obs" if self.player else "simulation"})
+
+            if self.player is None:
+                duration = item.get("duration") or 30.0
+                started = time.monotonic()
+                while time.monotonic() - started < duration:
+                    await asyncio.sleep(0.25)
+                    if item["priority"] > 0 and self.has_higher_priority(item["priority"]):
+                        break
+                interrupted = time.monotonic() - started < duration
+                cursor = time.monotonic() - started
+            else:
+                interrupted = False
+                cursor = 0.0
+                try:
+                    self.status = "playing"
+                    await self.player.play(
+                        item["path"],
+                        looping=item["asset_type"] == "standby",
+                        cursor=float(item.get("_resume_cursor", 0.0)),
+                    )
+                    await self.broadcast({"type": "player_connected", "engine": "obs"})
+                    while True:
+                        await asyncio.sleep(0.3)
+                        media = await self.player.status()
+                        if item["priority"] > 0 and self.has_higher_priority(item["priority"]):
+                            cursor = media["cursor"]
+                            await self.player.pause()
+                            interrupted = True
+                            break
+                        state = media["state"].upper()
+                        if state.endswith("ENDED") or state.endswith("STOPPED") or state.endswith("ERROR"):
+                            break
+                        if state.endswith("UNKNOWN") and time.monotonic() - item["created_at"] > 15:
+                            raise RuntimeError("OBS media state is UNKNOWN; verify the configured Media Source")
+                except Exception as exc:
+                    self.last_error = str(exc)
+                    LOG.exception("OBS playback failed for %s", item.get("path"))
+                    try:
+                        await self.player.stop()
+                    except Exception:
+                        LOG.exception("Failed to stop OBS media source after playback error")
+                    await self.broadcast({"type": "playback_error", "item": item, "error": self.last_error})
+                    interrupted = False
+
             async with self.lock:
                 if interrupted:
-                    self.sequence += 1
-                    await self.queues[item["priority"]].put((self.sequence, item))
-                else:
+                    item["_resume_cursor"] = cursor
+                    resume_stack.append(item)
+                elif self.last_error is None:
                     self.history.insert(0, item)
                     self.history = self.history[:50]
                 self.current = None
                 self.status = "idle"
-            await self.broadcast({"type": "playback_interrupted" if interrupted else "playback_finished", "item": item})
+            await self.broadcast({
+                "type": "playback_interrupted" if interrupted else ("playback_error" if self.last_error else "playback_finished"),
+                "item": item,
+                "resume_cursor": cursor if interrupted else None,
+                "error": self.last_error,
+            })
             if interrupted:
-                await self.wakeup.wait()
-                self.wakeup.clear()
+                continue
+            if item["asset_type"] == "standby" and self.player is None:
+                continue
 
 
 def asset_to_item(row: sqlite3.Row, priority: int = 1, source_event: str | None = None) -> dict[str, Any]:
@@ -227,6 +280,8 @@ async def lifespan(app: FastAPI):
     yield
     if playback.task:
         playback.task.cancel()
+    if playback.player:
+        await playback.player.close()
 
 
 app = FastAPI(title="AvatarLive API", version="0.1.0", lifespan=lifespan)
@@ -305,7 +360,7 @@ async def ingest_event(event: LiveEvent):
 def playback_status():
     return {"status": playback.status, "current": playback.current,
             "queue": playback.queue_snapshot(), "history": playback.history,
-            "engine": "scheduler-simulation"}
+            "engine": "obs" if playback.player else "scheduler-simulation", "last_error": playback.last_error}
 
 
 @app.post("/api/playback/queue/{asset_id}")
