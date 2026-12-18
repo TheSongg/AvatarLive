@@ -7,17 +7,21 @@
 - [x] Normalized event ingestion endpoint and development event payload.
 - [x] Basic title/tag matching and priority queue scheduler.
 - [x] WebSocket status/event feed and Docker Compose deployment.
-- [ ] Replace scheduler simulation with an actual media output driver.
-- [ ] Add automated tests and a web control panel.
+- [x] Add an OBS WebSocket v5 Media Source player for pre-produced files.
+- [x] Add container-to-OBS media path mapping and OBS deployment configuration.
+- [x] Add initial priority interruption, cursor capture, resume, and standby looping logic.
+- [ ] Validate playback and resume behavior against a real OBS instance.
+- [ ] Add automated tests and expand the web control panel.
 
 ## Milestone 1 — Single-machine playable MVP
 
-- FFmpeg/ffprobe media validation and playback.
-- OBS WebSocket integration for media-source control and stream status.
-- Queue controls: pause, skip, clear, retry, and manual enqueue.
-- Correct interrupt/resume semantics with seek-position persistence.
-- Standby playlist looping and transition handling.
-- Vue dashboard for assets, queue, event feed, and playback controls.
+- [x] OBS WebSocket integration for Media Source playback.
+- [x] Priority preemption and OBS cursor-based resume prototype.
+- [x] Standby looping.
+- [ ] Verify actual OBS playback on the target host and add integration tests.
+- [ ] Add robust queue controls: pause, skip, clear, retry, and manual enqueue.
+- [ ] Add ffprobe-based media validation and duration extraction.
+- [ ] Expand dashboard with live controls and detailed player telemetry.
 
 ## Milestone 2 — Live platform integrations
 
@@ -44,4 +48,4 @@
 
 ## Current limitations
 
-The initial scheduler is a **control-flow prototype**, not yet a production media player. It simulates clip duration so event ingestion and queue policy can be exercised without OBS or FFmpeg. Do not treat its playback status as proof that video is being sent to OBS. Actual media output is the next implementation milestone.
+OBS media playback is implemented behind `OBS_ENABLED`, but remains disabled by default until a real OBS instance, Media Source, WebSocket password, and shared media path are configured. When disabled, the scheduler simulates clip timing. When enabled, verify the actual output and seek/resume behavior on the target OBS host before production use.
