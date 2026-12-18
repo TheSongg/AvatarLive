@@ -17,6 +17,7 @@
 - [x] Dashboard controls for playback operations.
 - [ ] Validate playback and resume behavior against a real OBS instance.
 - [ ] Add automated backend and OBS integration tests.
+- [x] Bind Docker-published API and dashboard ports to host loopback (127.0.0.1) by default.
 
 ## Milestone 1 — Single-machine playable MVP
 
@@ -31,7 +32,8 @@
 
 ## Milestone 2 — Live platform integrations
 
-- [ ] Platform adapter interface and normalized event schema.
+- [x] Platform adapter interface, adapter registry, normalized event schema, and local simulator adapter.
+- [ ] Platform-specific payload mapping and official live connectors.
 - [ ] Douyin connector after protocol/authentication and platform policy review.
 - [ ] YouTube Live connector using supported official APIs.
 - [x] Event ID deduplication, persistent event audit log, and song-request rate limits.

@@ -59,6 +59,7 @@ FastAPI control API ── WebSocket ── Vue dashboard
 ## Current implementation
 
 - FastAPI backend, SQLite media catalog, normalized event ingestion, persistent event audit, idempotency, and WebSocket updates.
+- Platform adapter protocol and a local simulator adapter for development event replay; official platform connectors are not included yet.
 - Song request protection: per-user cooldown and global same-song cooldown, configurable through environment variables.
 - FFprobe-backed media validation and metadata indexing (duration, resolution, frame rate, codecs, file size), plus title/tag matching.
 - Priority scheduler with P0 preemption, cursor-based resume, and standby looping.
@@ -82,20 +83,28 @@ Requirements: Docker Engine and Docker Compose.
    docker compose up --build -d
    ```
 
-4. Open the dashboard at `http://localhost:5173`.
+4. Open the dashboard at `http://127.0.0.1:5173`.
 5. Index files:
 
    ```bash
-   curl -X POST http://localhost:8000/api/assets/scan
+   curl -X POST http://127.0.0.1:8000/api/assets/scan
    ```
 
-6. Check the API at `http://localhost:8000/docs`.
+6. Check the API at `http://127.0.0.1:8000/docs`.
 
-Send a development song-request event:
+**Local-only binding:** Docker publishes both services on host loopback (`127.0.0.1`) only. Other computers on the LAN cannot connect to these published ports. Do not change the host IP to `0.0.0.0` unless remote access is intentionally required.
+
+Send development events through the local simulator adapter:
 
 ```bash
 python scripts/send_demo_event.py --type song_request --song "晴天"
+python scripts/send_demo_event.py --type gift --text "Rocket" --amount 100 --gift-count 1
+python scripts/send_demo_event.py --type membership --membership-kind paid --membership-level "Gold"
+python scripts/send_demo_event.py --type fan_club_join --membership-kind fan_club
 ```
+
+The simulator uses `/api/platform-events/simulator` and exercises normalization and
+the common rule/queue pipeline without connecting to a live platform.
 
 ### Enable OBS playback
 

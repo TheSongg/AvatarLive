@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from .obs_player import ObsMediaPlayer
 from .media_probe import MediaProbeError, probe_media, validate_asset_type
+from .adapters import AdapterNotFound, get_adapter
 
 ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
 MEDIA_ROOT = Path(os.getenv("AVATARLIVE_MEDIA", str(ROOT / "media"))).resolve()
@@ -907,6 +908,21 @@ async def ingest_event(event: LiveEvent):
     elif result.get("message") == "No matching pre-produced asset":
         await playback.broadcast({"type": "event_unmatched", "event": event.model_dump()})
     return result
+
+
+@app.post("/api/platform-events/{platform}")
+async def ingest_platform_event(platform: str, payload: dict[str, Any]):
+    """Normalize a platform payload through its adapter, then use the common event pipeline."""
+    try:
+        adapter = get_adapter(platform)
+    except AdapterNotFound:
+        raise HTTPException(404, f"No adapter registered for platform: {platform}")
+    try:
+        normalized = adapter.normalize(payload)
+        event = LiveEvent.model_validate(normalized)
+    except Exception as exc:
+        raise HTTPException(422, f"Platform event normalization failed: {exc}")
+    return await ingest_event(event)
 
 
 @app.get("/api/event-rules")
