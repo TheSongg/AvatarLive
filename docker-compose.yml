@@ -14,6 +14,8 @@ services:
       OBS_PORT: ${OBS_PORT:-4455}
       OBS_PASSWORD: ${OBS_PASSWORD:-}
       OBS_MEDIA_INPUT: ${OBS_MEDIA_INPUT:-AvatarLivePlayer}
+      OBS_SCENE: ${OBS_SCENE:-}
+      OBS_VIDEO_FIT_MODE: ${OBS_VIDEO_FIT_MODE:-fit}
       OBS_P0_MODE: ${OBS_P0_MODE:-pause}
       OBS_P0_SCENE: ${OBS_P0_SCENE:-}
       OBS_P0_MEDIA_INPUT: ${OBS_P0_MEDIA_INPUT:-P0MemberPlayer}

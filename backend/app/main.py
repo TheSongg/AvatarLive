@@ -925,6 +925,18 @@ async def lifespan(app: FastAPI):
     init_db()
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
     playback.restore_runtime()
+    if playback.player:
+        try:
+            layout = await playback.player.configure_canvas_layout()
+            LOG.info("Configured OBS playback source to canvas: %s", layout)
+        except Exception:
+            LOG.exception("Could not automatically fit OBS playback source to canvas")
+    if playback.p0_player:
+        try:
+            layout = await playback.p0_player.configure_canvas_layout(scene_name=playback.p0_scene)
+            LOG.info("Configured OBS P0 source to canvas: %s", layout)
+        except Exception:
+            LOG.exception("Could not automatically fit OBS P0 source to canvas")
     playback.task = asyncio.create_task(playback.run())
     if playback.p0_player:
         playback.p0_task = asyncio.create_task(playback.run_p0_overlay())

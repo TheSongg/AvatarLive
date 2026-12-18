@@ -66,7 +66,7 @@ FastAPI control API ── WebSocket ── Vue dashboard
 - FFprobe-backed media validation and metadata indexing (duration, resolution, frame rate, codecs, file size), plus title/tag matching.
 - Priority scheduler with P0 preemption, cursor-based resume, and standby looping.
 - SQLite-backed playback queue and restart recovery for pending, interrupted, and active clips.
-- OBS WebSocket v5 playback through one configured Media Source.
+- OBS WebSocket v5 playback through configured Media Sources, with automatic canvas-aware scaling and centering for the base and optional P0 overlay sources while preserving aspect ratio.
 - Dashboard controls: pause, resume, skip current clip, clear waiting queue, retry the last failed clip.
 - Dashboard event audit history with decision filters for queued, unmatched, rate-limited, rejected, and duplicate events; records are loaded from SQLite and survive page reloads.
 - Dashboard asset management: edit titles, categories, and tags; enable/disable assets; remove catalog records without deleting the underlying video file. Assets referenced by playback work are protected.
@@ -113,7 +113,7 @@ the common rule/queue pipeline without connecting to a live platform.
 
 ### Enable OBS playback
 
-OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it.
+OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. On startup, AvatarLive reads the OBS base canvas dimensions and automatically scales and centers the source. `OBS_VIDEO_FIT_MODE=fit` (default) shows the full frame without distortion; `fill` covers the canvas but may crop edges. Set `OBS_SCENE` to target a specific scene, or leave it empty to use the current program scene. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it.
 
 ### AI chat intent recognition
 

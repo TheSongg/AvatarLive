@@ -7,6 +7,40 @@ from typing import Any
 import obsws_python as obs
 
 
+def calculate_canvas_transform(
+    source_width: float,
+    source_height: float,
+    canvas_width: float,
+    canvas_height: float,
+    mode: str = "fit",
+) -> dict[str, float | int | str]:
+    """Return a centered, aspect-ratio-preserving OBS transform."""
+    values = (source_width, source_height, canvas_width, canvas_height)
+    if any(float(value) <= 0 for value in values):
+        raise ValueError("Source and canvas dimensions must be positive")
+    if mode not in {"fit", "fill"}:
+        raise ValueError("mode must be fit or fill")
+    width_scale = canvas_width / source_width
+    height_scale = canvas_height / source_height
+    scale = min(width_scale, height_scale) if mode == "fit" else max(width_scale, height_scale)
+    return {
+        "alignment": 0,
+        "boundsAlignment": 0,
+        "boundsHeight": 0.0,
+        "boundsType": "OBS_BOUNDS_NONE",
+        "boundsWidth": 0.0,
+        "cropBottom": 0,
+        "cropLeft": 0,
+        "cropRight": 0,
+        "cropTop": 0,
+        "positionX": float(canvas_width) / 2,
+        "positionY": float(canvas_height) / 2,
+        "rotation": 0.0,
+        "scaleX": scale,
+        "scaleY": scale,
+    }
+
+
 class ObsMediaPlayer:
     """Controls one pre-configured OBS Media Source over obs-websocket v5."""
 
@@ -18,6 +52,10 @@ class ObsMediaPlayer:
         self.media_root = os.path.realpath(os.getenv("AVATARLIVE_MEDIA", "/media"))
         self.obs_media_root = os.getenv("OBS_MEDIA_ROOT", self.media_root)
         self.timeout = float(os.getenv("OBS_TIMEOUT", "5"))
+        self.scene_name = os.getenv("OBS_SCENE", "").strip()
+        self.fit_mode = os.getenv("OBS_VIDEO_FIT_MODE", "fit").strip().lower()
+        if self.fit_mode not in {"fit", "fill"}:
+            raise ValueError("OBS_VIDEO_FIT_MODE must be fit or fill")
         self._client: Any = None
         self._lock = asyncio.Lock()
 
@@ -60,6 +98,52 @@ class ObsMediaPlayer:
     async def _invoke(self, method: str, *args: Any, **kwargs: Any) -> Any:
         async with self._lock:
             return await asyncio.to_thread(self._call, method, *args, **kwargs)
+
+    async def configure_canvas_layout(
+        self, scene_name: str | None = None, mode: str | None = None
+    ) -> dict[str, Any]:
+        """Scale this source to the OBS base canvas without distorting its aspect ratio."""
+        selected_scene = (scene_name or self.scene_name).strip()
+        if not selected_scene:
+            current_scene = await self._invoke("get_current_program_scene")
+            selected_scene = str(
+                getattr(current_scene, "current_program_scene_name", "") or ""
+            ).strip()
+        if not selected_scene:
+            raise RuntimeError("OBS did not return a current program scene name")
+
+        video = await self._invoke("get_video_settings")
+        canvas_width = int(getattr(video, "base_width", 0) or 0)
+        canvas_height = int(getattr(video, "base_height", 0) or 0)
+        item = await self._invoke("get_scene_item_id", selected_scene, self.input_name)
+        scene_item_id = getattr(item, "scene_item_id", None)
+        if scene_item_id is None:
+            raise RuntimeError(
+                f"OBS source {self.input_name!r} was not found in scene {selected_scene!r}"
+            )
+        current = await self._invoke(
+            "get_scene_item_transform", selected_scene, int(scene_item_id)
+        )
+        transform = getattr(current, "scene_item_transform", None)
+        source_width = float(getattr(transform, "source_width", 0) or 0)
+        source_height = float(getattr(transform, "source_height", 0) or 0)
+        selected_mode = mode or self.fit_mode
+        layout = calculate_canvas_transform(
+            source_width, source_height, canvas_width, canvas_height, selected_mode
+        )
+        await self._invoke(
+            "set_scene_item_transform", selected_scene, int(scene_item_id), layout
+        )
+        return {
+            "scene": selected_scene,
+            "source": self.input_name,
+            "source_width": source_width,
+            "source_height": source_height,
+            "canvas_width": canvas_width,
+            "canvas_height": canvas_height,
+            "mode": selected_mode,
+            "scale": layout["scaleX"],
+        }
 
     async def play(self, path: str, *, looping: bool = False, cursor: float = 0.0) -> None:
         container_path = os.path.realpath(path)

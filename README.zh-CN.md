@@ -66,7 +66,7 @@ FastAPI 控制 API ── WebSocket ── Vue 管理界面
 - 基于 FFprobe 的媒体校验和元数据索引，包括时长、分辨率、帧率、编码和文件大小。
 - 支持 P0 抢占、保存播放位置后恢复，以及待机视频循环。
 - SQLite 持久化播放队列，支持服务重启后恢复等待、被打断和当前播放任务。
-- 通过 OBS WebSocket v5 控制一个配置好的 Media Source。
+- 通过 OBS WebSocket v5 控制 Media Source，并在后端启动时按 OBS 画布尺寸自动缩放、居中普通播放源和 P0 覆盖源，保持视频比例。
 - 控制台支持暂停、继续、跳过当前视频、清空等待队列、重试上次失败视频。
 - 控制台提供事件审计历史，可按已入队、未匹配、频率限制、拒绝和重复事件筛选；记录保存在 SQLite 中，刷新页面后仍可查询。
 - 控制台支持素材管理：编辑名称、分类和标签，启用/停用素材，或仅移除素材库记录而保留原视频文件。正在播放、排队或等待恢复的素材受到保护。
@@ -128,7 +128,7 @@ python scripts/send_demo_event.py --type fan_club_join --membership-kind fan_clu
 
 ### 启用 OBS 播放
 
-默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。
+默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启动时系统会自动读取 OBS 画布分辨率并放大、居中播放源，默认 `OBS_VIDEO_FIT_MODE=fit`，完整显示画面且不拉伸；设置为 `fill` 可铺满画布但可能裁切边缘。可通过 `OBS_SCENE` 指定场景，留空则使用当前节目场景。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。
 
 ## AI 弹幕意图识别
 

@@ -11,6 +11,9 @@ AvatarLive plays **existing local video files** through OBS Media Sources. It do
 5. Name the source exactly as configured by `OBS_MEDIA_INPUT` (default: `AvatarLivePlayer`).
 6. Configure the source once with any valid local video. AvatarLive replaces its file path when a queue item starts.
 7. Make sure the source is visible in the scene and is layered where the digital-human video should appear.
+8. Give the source a valid sample video so OBS can report its native width and height; AvatarLive reads these dimensions when applying the layout.
+
+At backend startup, AvatarLive reads the OBS base canvas size and the media source's native dimensions, then centers and scales the source automatically. The default `OBS_VIDEO_FIT_MODE=fit` shows the entire video without stretching; a portrait video may therefore leave side bars on a landscape canvas. Set `OBS_VIDEO_FIT_MODE=fill` to cover the whole canvas, which crops the overhanging edges. The current program scene is used unless `OBS_SCENE` is set. In P0 overlay mode, the P0 source is fitted to `OBS_P0_SCENE` as well.
 
 Do not expose the OBS WebSocket port publicly. Restrict it to localhost or a private network and use a password.
 
@@ -34,6 +37,8 @@ OBS_HOST=host.docker.internal
 OBS_PORT=4455
 OBS_PASSWORD=replace-with-your-password
 OBS_MEDIA_INPUT=AvatarLivePlayer
+OBS_SCENE=
+OBS_VIDEO_FIT_MODE=fit
 OBS_MEDIA_ROOT=/absolute/host/path/to/AvatarLive/media
 ```
 
@@ -47,6 +52,8 @@ docker compose logs -f avatarlive
 ```
 
 The API reports `engine: "obs"` when OBS mode is enabled. If `OBS_ENABLED=false`, the scheduler remains in simulation mode and no video is sent to OBS.
+
+If you change the OBS canvas resolution or replace the sample media with a different aspect ratio after startup, restart the backend to recalculate the transform. Ensure the source is present in the selected scene.
 
 ## 4. Test playback
 

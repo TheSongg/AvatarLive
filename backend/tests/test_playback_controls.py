@@ -115,6 +115,39 @@ class PlaybackControlTests(unittest.TestCase):
 
 
 
+class ObsCanvasLayoutTests(unittest.TestCase):
+    def test_fit_keeps_full_video_inside_canvas(self):
+        from app.obs_player import calculate_canvas_transform
+
+        result = calculate_canvas_transform(1920, 1080, 1280, 720, "fit")
+        self.assertAlmostEqual(result["scaleX"], 2 / 3)
+        self.assertAlmostEqual(result["scaleY"], 2 / 3)
+        self.assertEqual(result["positionX"], 640)
+        self.assertEqual(result["positionY"], 360)
+
+    def test_fit_preserves_portrait_aspect_ratio(self):
+        from app.obs_player import calculate_canvas_transform
+
+        result = calculate_canvas_transform(1080, 1920, 1920, 1080, "fit")
+        self.assertAlmostEqual(result["scaleX"], 0.5625)
+        self.assertAlmostEqual(result["scaleY"], 0.5625)
+
+    def test_fill_scales_to_cover_canvas(self):
+        from app.obs_player import calculate_canvas_transform
+
+        result = calculate_canvas_transform(1920, 1080, 1080, 1920, "fill")
+        self.assertAlmostEqual(result["scaleX"], 1.7777777778)
+        self.assertAlmostEqual(result["scaleY"], 1.7777777778)
+
+    def test_rejects_invalid_dimensions_and_mode(self):
+        from app.obs_player import calculate_canvas_transform
+
+        with self.assertRaises(ValueError):
+            calculate_canvas_transform(0, 1080, 1920, 1080)
+        with self.assertRaises(ValueError):
+            calculate_canvas_transform(1920, 1080, 1920, 1080, "stretch")
+
+
 class ObsReconnectTests(unittest.TestCase):
     def test_reconnects_once_after_request_failure(self):
         from unittest.mock import patch
