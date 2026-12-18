@@ -12,6 +12,7 @@ import uuid
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote as urlquote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
@@ -1063,7 +1064,7 @@ def stream_asset(asset_id: str, request: Request):
         "Content-Length": str(length),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": f'inline; filename="{path.name.replace(chr(34), "")}"',
+        "Content-Disposition": f"inline; filename*=UTF-8''{urlquote(path.name)}",
     }
     status_code = 200
     if byte_range is not None:
