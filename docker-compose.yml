@@ -9,10 +9,18 @@ services:
       AVATARLIVE_DATA: /data
       AVATARLIVE_MEDIA: /media
       AVATARLIVE_DB: /data/avatarlive.db
+      OBS_ENABLED: ${OBS_ENABLED:-false}
+      OBS_HOST: ${OBS_HOST:-host.docker.internal}
+      OBS_PORT: ${OBS_PORT:-4455}
+      OBS_PASSWORD: ${OBS_PASSWORD:-}
+      OBS_MEDIA_INPUT: ${OBS_MEDIA_INPUT:-AvatarLivePlayer}
+      OBS_MEDIA_ROOT: ${OBS_MEDIA_ROOT:-/media}
       LOG_LEVEL: INFO
     volumes:
       - ./data:/data
       - ./media:/media:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 30s
