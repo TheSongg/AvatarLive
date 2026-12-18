@@ -113,7 +113,7 @@ the common rule/queue pipeline without connecting to a live platform.
 
 ### Enable OBS playback
 
-OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. On startup, AvatarLive reads the OBS base canvas dimensions and automatically scales and centers the source. `OBS_VIDEO_FIT_MODE=fit` (default) shows the full frame without distortion; `fill` covers the canvas but may crop edges. Set `OBS_SCENE` to target a specific scene, or leave it empty to use the current program scene. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it.
+OBS playback is disabled by default. Configure an OBS WebSocket v5 server and a Media Source named `AvatarLivePlayer` (or set `OBS_MEDIA_INPUT`). Set `OBS_ENABLED=true`, configure the password, and set `OBS_MEDIA_ROOT` to the absolute path where OBS can access the same media files. On startup, AvatarLive reads the OBS base canvas dimensions and automatically scales and centers the source. `OBS_VIDEO_FIT_MODE=fit` (default) shows the full frame without distortion; `fill` covers the canvas but may crop edges. Set `OBS_SCENE` to target a specific scene, or leave it empty to use the current program scene. Follow [docs/OBS_SETUP.md](docs/OBS_SETUP.md) before enabling it. When OBS is enabled, the Dashboard's Live monitor page shows the composed OBS program scene, refreshing a JPEG screenshot once per second while the page is open.
 
 ### AI chat intent recognition
 

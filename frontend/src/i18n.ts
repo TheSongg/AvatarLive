@@ -7,6 +7,7 @@ export const locale = ref<Locale>(saved === 'en' ? 'en' : 'zh-CN')
 
 const zh: Record<string, string> = {
   'LIVE OPERATIONS':'直播运营控制台',
+  'Live monitor':'直播监看','Operations console':'运营控制台','OBS program output':'OBS 节目画面','Live composite preview captured directly from OBS':'直接从 OBS 捕获的实时合成画面','OBS connected':'OBS 已连接','OBS disabled':'OBS 未启用','OBS preview is not enabled':'尚未启用 OBS 预览','Enable OBS playback and configure OBS WebSocket to see the actual program scene here.':'启用 OBS 播放并配置 OBS WebSocket 后，即可在此查看实际节目场景。','Unable to capture OBS scene':'无法获取 OBS 场景画面','Check OBS WebSocket connection, preview scene name, and scene permissions.':'请检查 OBS WebSocket 连接、预览场景名称及场景权限。','Retry preview':'重试预览','This is the composed OBS scene, not a separate playback of the source file.':'这里显示 OBS 最终合成场景，而不是单独播放素材文件。','Live playback status':'直播播放状态','Current base video':'当前底层视频','Open operations console':'打开运营控制台',
   'AI-powered digital human live streaming automation':'AI 数字人直播自动化系统',
   'Backend connected':'后端已连接','Disconnected':'连接断开',
   'Pre-produced media only.':'仅播放预制视频。','This release plays existing digital-human video files. It does not generate video in real time.':'当前版本只播放已制作好的数字人视频文件，不进行实时视频生成。',

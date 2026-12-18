@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 from typing import Any
 
@@ -53,6 +54,7 @@ class ObsMediaPlayer:
         self.obs_media_root = os.getenv("OBS_MEDIA_ROOT", self.media_root)
         self.timeout = float(os.getenv("OBS_TIMEOUT", "5"))
         self.scene_name = os.getenv("OBS_SCENE", "").strip()
+        self.preview_scene_name = os.getenv("OBS_PREVIEW_SCENE", "").strip()
         self.fit_mode = os.getenv("OBS_VIDEO_FIT_MODE", "fit").strip().lower()
         if self.fit_mode not in {"fit", "fill"}:
             raise ValueError("OBS_VIDEO_FIT_MODE must be fit or fill")
@@ -144,6 +146,31 @@ class ObsMediaPlayer:
             "mode": selected_mode,
             "scale": layout["scaleX"],
         }
+
+    async def capture_scene_preview(self, scene_name: str | None = None) -> bytes:
+        """Capture the composed OBS program scene as a JPEG preview."""
+        selected_scene = (scene_name or self.preview_scene_name).strip()
+        if not selected_scene:
+            current_scene = await self._invoke("get_current_program_scene")
+            selected_scene = str(
+                getattr(current_scene, "current_program_scene_name", "") or ""
+            ).strip()
+        if not selected_scene:
+            raise RuntimeError("OBS did not return a current program scene name")
+        result = await self._invoke(
+            "get_source_screenshot", selected_scene, "jpg", 1280, 720, 70
+        )
+        image_data = str(getattr(result, "image_data", "") or "")
+        if image_data.startswith("data:"):
+            _, separator, image_data = image_data.partition(",")
+            if not separator:
+                raise RuntimeError("OBS returned an invalid screenshot data URL")
+        if not image_data:
+            raise RuntimeError("OBS returned an empty scene screenshot")
+        try:
+            return base64.b64decode(image_data, validate=True)
+        except ValueError as exc:
+            raise RuntimeError("OBS returned invalid base64 screenshot data") from exc
 
     async def play(self, path: str, *, looping: bool = False, cursor: float = 0.0) -> None:
         container_path = os.path.realpath(path)
