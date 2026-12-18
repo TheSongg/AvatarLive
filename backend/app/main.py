@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from .obs_player import ObsMediaPlayer
 from .media_probe import MediaProbeError, probe_media, validate_asset_type
 from .adapters import AdapterNotFound, get_adapter
+from .douyinlive_client import DouyinLiveConnector
 from .ai_intent import ai_intent_enabled, ai_intent_status, classify_comment, normalize_decision
 
 ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
@@ -960,6 +961,7 @@ def serialize_event_rule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
 
 
 playback = Playback()
+douyin_connector: DouyinLiveConnector | None = None
 
 
 @asynccontextmanager
@@ -980,10 +982,20 @@ async def lifespan(app: FastAPI):
         except Exception:
             LOG.exception("Could not automatically fit OBS P0 source to canvas")
     playback.task = asyncio.create_task(playback.run())
+    global douyin_connector
+    douyin_connector = DouyinLiveConnector(
+        endpoint=os.getenv('DOUYINLIVE_WS_URL', '').strip(),
+        live_id=os.getenv('DOUYINLIVE_ROOM_ID', '').strip(),
+        api_key=os.getenv('DOUYINLIVE_API_KEY', '').strip(),
+        on_message=handle_douyinlive_message,
+        on_status=handle_douyinlive_status,
+    )
+    if douyin_connector.enabled:
+        douyin_connector.task = asyncio.create_task(douyin_connector.run())
     if playback.p0_player:
         playback.p0_task = asyncio.create_task(playback.run_p0_overlay())
     yield
-    tasks = [task for task in (playback.task, playback.p0_task) if task]
+    tasks = [task for task in (playback.task, playback.p0_task, douyin_connector.task if douyin_connector else None) if task]
     for task in tasks:
         task.cancel()
     for task in tasks:
@@ -992,6 +1004,8 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
     playback.persist_runtime()
+    if douyin_connector:
+        await douyin_connector.close()
     if playback.p0_player:
         await playback.p0_player.close()
     if playback.player:
@@ -1393,6 +1407,29 @@ async def ai_test(data: AIIntentTestIn):
     except Exception as exc:
         raise HTTPException(502, f"AI intent test failed: {str(exc)[:400]}")
 
+
+async def handle_douyinlive_status(status: dict[str, Any]) -> None:
+    await playback.broadcast({'type': 'platform_status', 'platform': 'douyin', **status})
+
+async def handle_douyinlive_message(payload: dict[str, Any]) -> None:
+    try:
+        normalized = get_adapter('douyin').normalize(payload)
+        if normalized is None:
+            return
+        event = LiveEvent.model_validate(normalized)
+        await ingest_event(event)
+        await playback.broadcast({'type': 'platform_event', 'platform': 'douyin',
+                                  'event_type': event.event_type, 'user_name': event.user_name,
+                                  'text': event.text, 'gift_name': event.gift_name})
+    except Exception:
+        LOG.exception('Could not normalize/process DouyinLive message')
+
+@app.get('/api/platforms/douyin/status')
+def douyin_platform_status():
+    if douyin_connector is None:
+        return {'platform': 'douyin', 'enabled': False, 'configured': False,
+                'connected': False, 'status': 'not_configured'}
+    return douyin_connector.status()
 
 @app.post("/api/platform-events/{platform}")
 async def ingest_platform_event(platform: str, payload: dict[str, Any]):
