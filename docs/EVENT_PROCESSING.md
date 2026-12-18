@@ -8,6 +8,7 @@
 
 - `event_id` is unique in `seen_events`. A repeated ID is rejected without queueing another clip.
 - Every processed request decision is written to SQLite `event_audit`: `queued`, `unmatched`, `rate_limited`, `rejected`, or `duplicate`.
+- For matched events, event-ID deduplication, cooldown reservation, durable queue insertion, sequence advancement, and the `queued` audit record commit in one SQLite transaction. If any part fails, the whole transaction rolls back so a retry is not incorrectly discarded.
 - The audit record includes normalized event fields, original payload, matched asset ID when available, decision reason, and timestamp.
 - Audit history is retained for the configured number of days (default 30).
 

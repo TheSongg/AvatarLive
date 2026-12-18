@@ -307,8 +307,29 @@ class EventProcessingTests(unittest.TestCase):
         self.assertTrue(first["accepted"])
         self.assertTrue(duplicate["duplicate"])
         self.assertEqual(len(main.playback.queue_snapshot()), 1)
+        with main.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM playback_queue").fetchone()[0], 1)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM seen_events").fetchone()[0], 1)
+        recovered = main.Playback()
+        self.assertEqual(recovered.restore_runtime()["queued"], 1)
+        self.assertEqual(recovered.queue_snapshot()[0]["source_event"], "event-1")
         decisions = [row["decision"] for row in main.event_audit(limit=10)]
         self.assertEqual(decisions, ["duplicate", "queued"])
+
+    def test_event_queue_cooldown_and_audit_roll_back_together(self):
+        from unittest.mock import patch
+
+        event = self.event("event-rollback", "user-rollback", "晴天")
+        with patch("app.main.write_event_audit", side_effect=RuntimeError("audit failure")):
+            with self.assertRaisesRegex(RuntimeError, "audit failure"):
+                asyncio.run(main.ingest_event(event))
+
+        with main.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM seen_events").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM playback_queue").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM event_cooldowns").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM event_audit").fetchone()[0], 0)
+        self.assertEqual(main.playback.queue_snapshot(), [])
 
     def test_song_request_user_and_global_cooldowns(self):
         first = asyncio.run(main.ingest_event(self.event("event-1", "user-1", "晴天")))

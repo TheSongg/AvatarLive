@@ -151,9 +151,10 @@ def write_event_audit(c: sqlite3.Connection, event: LiveEvent, decision: str,
            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
         (event.event_id, event.platform, event.event_type, event.user_id,
          event.user_name, event_key, decision, reason, asset_id,
-         json.dumps(event.model_dump(), ensure_ascii=False), now or time.time()),
+         json.dumps(event.model_dump(), ensure_ascii=False),
+         time.time() if now is None else now),
     )
-    cutoff = (now or time.time()) - EVENT_AUDIT_RETENTION_DAYS * 86400
+    cutoff = (time.time() if now is None else now) - EVENT_AUDIT_RETENTION_DAYS * 86400
     c.execute("DELETE FROM event_audit WHERE created_at < ?", (cutoff,))
 
 
@@ -294,6 +295,12 @@ class Playback:
         self.persist_runtime()
         LOG.info("Playback recovery restored queue=%s resume=%s", restored_queue, restored_resume)
         return {"queued": restored_queue, "resume": restored_resume}
+
+    def enqueue_committed(self, item: QueueItem, sequence: int) -> None:
+        """Mirror an item already committed to playback_queue into the live scheduler."""
+        self.sequence = max(self.sequence, sequence)
+        self.queues[item.priority].put_nowait((sequence, item.model_dump()))
+        self.wakeup.set()
 
     async def enqueue(self, item: QueueItem) -> None:
         self.sequence += 1
@@ -695,41 +702,85 @@ def scan_assets():
 @app.post("/api/events")
 async def ingest_event(event: LiveEvent):
     now = time.time()
+    event_key = normalize_song_key(event.song_title or event.text) if event.event_type == "song_request" else None
+    queued_item: QueueItem | None = None
+    queued_sequence: int | None = None
+    result: dict[str, Any]
+
+    # Event identity, cooldown reservation, durable queue insertion, and audit
+    # decision share one transaction. A crash cannot consume an event without
+    # either recording its terminal decision or durably queueing its clip.
     with db() as c:
         try:
             c.execute("INSERT INTO seen_events VALUES (?,?)", (event.event_id, now))
         except sqlite3.IntegrityError:
             write_event_audit(c, event, "duplicate", "event_id has already been processed", now=now)
-            return {"accepted": False, "duplicate": True}
+            result = {"accepted": False, "duplicate": True}
+        else:
+            if event.event_type == "song_request" and not event_key:
+                write_event_audit(c, event, "rejected", "Song title is empty", now=now)
+                result = {"accepted": False, "matched": False, "reason": "Song title is empty"}
+            else:
+                asset = match_asset(event)
+                if asset is None:
+                    write_event_audit(
+                        c, event, "unmatched", "No matching pre-produced asset",
+                        event_key=event_key, now=now,
+                    )
+                    result = {"accepted": True, "matched": False,
+                              "message": "No matching pre-produced asset"}
+                else:
+                    reason = None
+                    if event.event_type == "song_request":
+                        reason = check_song_request_cooldown(c, event, event_key, now)
+                    if reason:
+                        write_event_audit(
+                            c, event, "rate_limited", reason, asset["id"], event_key, now,
+                        )
+                        result = {"accepted": False, "matched": True,
+                                  "rate_limited": True, "reason": reason}
+                    else:
+                        queued_item = QueueItem(**asset_to_item(
+                            asset, EVENT_PRIORITIES[event.event_type], event.event_id
+                        ))
+                        runtime = c.execute(
+                            "SELECT sequence FROM playback_runtime WHERE id=1"
+                        ).fetchone()
+                        persisted_sequence = int(runtime["sequence"] or 0) if runtime else 0
+                        queued_sequence = max(playback.sequence, persisted_sequence) + 1
+                        c.execute(
+                            """INSERT INTO playback_queue (id,priority,sequence,item_json)
+                               VALUES (?,?,?,?)""",
+                            (queued_item.id, queued_item.priority, queued_sequence,
+                             json.dumps(queued_item.model_dump(), ensure_ascii=False)),
+                        )
+                        c.execute(
+                            """INSERT INTO playback_runtime
+                               (id,current_item_json,current_cursor,sequence,updated_at)
+                               VALUES (1,NULL,0,?,?)
+                               ON CONFLICT(id) DO UPDATE SET
+                                 sequence=excluded.sequence, updated_at=excluded.updated_at""",
+                            (queued_sequence, now),
+                        )
+                        write_event_audit(
+                            c, event, "queued", asset_id=asset["id"],
+                            event_key=event_key, now=now,
+                        )
+                        c.execute(
+                            "DELETE FROM event_cooldowns WHERE last_accepted < ?",
+                            (now - 86400,),
+                        )
+                        result = {"accepted": True, "matched": True,
+                                  "queued": queued_item.model_dump()}
 
-    event_key = normalize_song_key(event.song_title or event.text) if event.event_type == "song_request" else None
-    if event.event_type == "song_request" and not event_key:
-        with db() as c:
-            write_event_audit(c, event, "rejected", "Song title is empty", event_key=event_key, now=now)
-        return {"accepted": False, "matched": False, "reason": "Song title is empty"}
-
-    asset = match_asset(event)
-    if asset is None:
-        with db() as c:
-            write_event_audit(c, event, "unmatched", "No matching pre-produced asset", event_key=event_key, now=now)
-            c.execute("DELETE FROM event_audit WHERE created_at < ?", (now - EVENT_AUDIT_RETENTION_DAYS * 86400,))
+    if queued_item is not None and queued_sequence is not None:
+        # No await occurs between the transaction commit and this in-memory
+        # mirror, so the playback task cannot observe a half-applied enqueue.
+        playback.enqueue_committed(queued_item, queued_sequence)
+        await playback.broadcast({"type": "queue_updated", "item": queued_item.model_dump()})
+    elif result.get("message") == "No matching pre-produced asset":
         await playback.broadcast({"type": "event_unmatched", "event": event.model_dump()})
-        return {"accepted": True, "matched": False, "message": "No matching pre-produced asset"}
-
-    if event.event_type == "song_request":
-        with db() as c:
-            reason = check_song_request_cooldown(c, event, event_key, now)
-            if reason:
-                write_event_audit(c, event, "rate_limited", reason, asset["id"], event_key, now)
-                return {"accepted": False, "matched": True, "rate_limited": True, "reason": reason}
-
-    item = QueueItem(**asset_to_item(asset, EVENT_PRIORITIES[event.event_type], event.event_id))
-    await playback.enqueue(item)
-    with db() as c:
-        write_event_audit(c, event, "queued", asset_id=asset["id"], event_key=event_key, now=now)
-        c.execute("DELETE FROM event_audit WHERE created_at < ?", (now - EVENT_AUDIT_RETENTION_DAYS * 86400,))
-        c.execute("DELETE FROM event_cooldowns WHERE last_accepted < ?", (now - 86400,))
-    return {"accepted": True, "matched": True, "queued": item.model_dump()}
+    return result
 
 
 @app.get("/api/events")
