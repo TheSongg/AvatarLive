@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -968,27 +967,6 @@ def health():
     return {"status": "ok", "video_generation": False, "media_root": str(MEDIA_ROOT),
             "playback_engine": "obs" if playback.player else "simulation",
             "obs_enabled": bool(playback.player), "ai_intent": ai_intent_status()}
-
-
-@app.get("/api/obs/preview.jpg")
-async def obs_scene_preview():
-    """Return a fresh JPEG of the actual OBS program scene composition."""
-    if playback.player is None:
-        raise HTTPException(503, "OBS preview is unavailable while OBS playback is disabled")
-    try:
-        image_bytes = await playback.player.capture_scene_preview()
-    except Exception as exc:
-        LOG.warning("OBS scene preview capture failed: %s", exc)
-        raise HTTPException(503, f"OBS scene preview unavailable: {exc}") from exc
-    return Response(
-        content=image_bytes,
-        media_type="image/jpeg",
-        headers={
-            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma": "no-cache",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
 
 
 def asset_is_in_playback(asset_id: str) -> bool:

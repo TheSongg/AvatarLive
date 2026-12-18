@@ -3,9 +3,6 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { locale, setLocale, t } from './i18n'
 
 const api = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
-const activePage = ref<'monitor' | 'admin'>('monitor')
-const previewVersion = ref(Date.now())
-const previewError = ref(false)
 const assets = ref<any[]>([])
 const state = ref<any>({ status: 'connecting', queue: [], history: [] })
 const events = ref<any[]>([])
@@ -283,13 +280,9 @@ const grouped = computed(() => {
 })
 let socket: WebSocket | undefined
 let poll: number
-let previewPoll: number
 onMounted(() => {
   refresh()
   poll = window.setInterval(refresh, 3000)
-  previewPoll = window.setInterval(() => {
-    if (activePage.value === 'monitor' && state.value.engine === 'obs') previewVersion.value = Date.now()
-  }, 1000)
   try {
     socket = new WebSocket(api.replace(/^http/, 'ws') + '/ws')
     socket.onmessage = e => {
@@ -300,7 +293,7 @@ onMounted(() => {
     }
   } catch { /* polling remains available */ }
 })
-onUnmounted(() => { window.clearInterval(poll); window.clearInterval(previewPoll); socket?.close() })
+onUnmounted(() => { window.clearInterval(poll); socket?.close() })
 </script>
 
 <template>
@@ -312,42 +305,6 @@ onUnmounted(() => { window.clearInterval(poll); window.clearInterval(previewPoll
     <div class="notice"><strong>{{ t('Pre-produced media only.') }}</strong> {{ t('This release plays existing digital-human video files. It does not generate video in real time.') }}</div>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="state.last_error" class="error">{{ t('Player error:') }} {{ state.last_error }}</p>
-    <nav class="page-nav">
-      <button :class="{ selected: activePage === 'monitor' }" @click="activePage = 'monitor'">{{ t('Live monitor') }}</button>
-      <button :class="{ selected: activePage === 'admin' }" @click="activePage = 'admin'">{{ t('Operations console') }}</button>
-    </nav>
-    <section v-if="activePage === 'monitor'" class="monitor-grid">
-      <article class="panel monitor-preview-panel">
-        <div class="panel-head">
-          <div><h2>{{ t('OBS program output') }}</h2><small>{{ t('Live composite preview captured directly from OBS') }}</small></div>
-          <span class="preview-live"><i></i>{{ state.engine === 'obs' ? t('OBS connected') : t('OBS disabled') }}</span>
-        </div>
-        <div class="preview-frame">
-          <img v-if="state.engine === 'obs'" :key="previewVersion" :src="api + '/api/obs/preview.jpg?v=' + previewVersion" :alt="t('OBS program output')" @load="previewError = false" @error="previewError = true">
-          <div v-if="state.engine !== 'obs'" class="preview-placeholder">
-            <b>{{ t('OBS preview is not enabled') }}</b>
-            <span>{{ t('Enable OBS playback and configure OBS WebSocket to see the actual program scene here.') }}</span>
-          </div>
-          <div v-else-if="previewError" class="preview-placeholder preview-error">
-            <b>{{ t('Unable to capture OBS scene') }}</b>
-            <span>{{ t('Check OBS WebSocket connection, preview scene name, and scene permissions.') }}</span>
-            <button @click="previewVersion = Date.now(); previewError = false">{{ t('Retry preview') }}</button>
-          </div>
-        </div>
-        <div class="preview-caption">{{ t('This is the composed OBS scene, not a separate playback of the source file.') }}</div>
-      </article>
-      <aside class="panel monitor-status">
-        <h2>{{ t('Live playback status') }}</h2>
-        <div class="monitor-stat"><span>{{ t('Current base video') }}</span><b>{{ state.current?.title || t('No active clip') }}</b></div>
-        <div v-if="state.p0_current" class="monitor-stat p0-current">
-          <span>{{ t('P0 overlay') }}</span><b>{{ state.p0_current.title }}</b>
-        </div>
-        <div class="monitor-stat"><span>{{ t('Playback state') }}</span><b>{{ state.status || '—' }}</b></div>
-        <div class="monitor-stat"><span>{{ t('Waiting queue') }}</span><b>{{ (state.queue || []).length }} {{ t('videos waiting') }}</b></div>
-        <button class="primary monitor-manage" @click="activePage = 'admin'">{{ t('Open operations console') }}</button>
-      </aside>
-    </section>
-    <div v-show="activePage === 'admin'">
     <section class="stats">
       <article><span>{{ t('Playback') }}</span><b>{{ state.status || '—' }}</b></article>
       <article><span>{{ t('Player engine') }}</span><b>{{ state.engine === 'obs' ? 'OBS' : 'Simulation' }}</b></article>
@@ -514,6 +471,5 @@ onUnmounted(() => { window.clearInterval(poll); window.clearInterval(previewPoll
       <div v-if="!auditEvents.length && !auditError" class="empty">{{ t('No audit records') }}</div>
     </section>
     <footer>AvatarLive · Local-first · Pre-produced media playback</footer>
-    </div>
   </main>
 </template>

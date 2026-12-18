@@ -128,7 +128,7 @@ python scripts/send_demo_event.py --type fan_club_join --membership-kind fan_clu
 
 ### 启用 OBS 播放
 
-默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启动时系统会自动读取 OBS 画布分辨率并放大、居中播放源，默认 `OBS_VIDEO_FIT_MODE=fit`，完整显示画面且不拉伸；设置为 `fill` 可铺满画布但可能裁切边缘。可通过 `OBS_SCENE` 指定场景，留空则使用当前节目场景。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。启用 OBS 后，后台「直播监看」页面可显示 OBS 最终合成的节目画面，页面打开期间约每秒刷新一次截图。
+默认关闭 OBS 播放。配置 OBS WebSocket v5，并创建名为 `AvatarLivePlayer` 的 Media Source（也可通过 `OBS_MEDIA_INPUT` 修改名称）。设置 `OBS_ENABLED=true`，配置 WebSocket 密码，并将 `OBS_MEDIA_ROOT` 设置为 OBS 能访问到的媒体绝对路径。启动时系统会自动读取 OBS 画布分辨率并放大、居中播放源，默认 `OBS_VIDEO_FIT_MODE=fit`，完整显示画面且不拉伸；设置为 `fill` 可铺满画布但可能裁切边缘。可通过 `OBS_SCENE` 指定场景，留空则使用当前节目场景。启用前请阅读 [OBS 配置说明](docs/OBS_SETUP.md)。
 
 ## AI 弹幕意图识别
 

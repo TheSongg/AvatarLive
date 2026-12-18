@@ -15,12 +15,6 @@ AvatarLive plays **existing local video files** through OBS Media Sources. It do
 
 At backend startup, AvatarLive reads the OBS base canvas size and the media source's native dimensions, then centers and scales the source automatically. The default `OBS_VIDEO_FIT_MODE=fit` shows the entire video without stretching; a portrait video may therefore leave side bars on a landscape canvas. Set `OBS_VIDEO_FIT_MODE=fill` to cover the whole canvas, which crops the overhanging edges. The current program scene is used unless `OBS_SCENE` is set. In P0 overlay mode, the P0 source is fitted to `OBS_P0_SCENE` as well.
 
-### OBS scene preview in the dashboard
-
-The Dashboard's **Live monitor / 直播监看** page displays the actual OBS program scene composition. AvatarLive requests a JPEG screenshot through OBS WebSocket v5 (`GetSourceScreenshot`) once per second while the monitor page is open. This captures the scene composition (base video, visible P0 overlay, and other visible scene layers), rather than replaying the media file in the browser.
-
-Set `OBS_PREVIEW_SCENE` only when you want to capture a specific scene; leave it empty to capture OBS's current program scene. The preview endpoint is served by the local AvatarLive API at `/api/obs/preview.jpg`. This is a sampled still-image preview, not a zero-latency video stream; OBS continues to render and encode the actual live stream independently.
-
 Do not expose the OBS WebSocket port publicly. Restrict it to localhost or a private network and use a password.
 
 ## 2. Configure the media path

@@ -24,24 +24,3 @@
 .queue-empty{padding:18px 8px}
 
 .p0-current{background:#30291c;border-color:#76602e}
-.page-nav{display:flex;gap:8px;margin:0 0 18px}
-.page-nav button{padding:10px 18px}
-.page-nav button.selected{background:#3168c9;border-color:#477bd6;color:#fff}
-.monitor-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start}
-.monitor-preview-panel{min-width:0}
-.preview-live{display:flex;align-items:center;gap:7px;color:#65d9a8;font-size:11px;white-space:nowrap}
-.preview-live i{width:7px;height:7px;border-radius:50%;background:#39d6a0;box-shadow:0 0 10px #39d6a077}
-.preview-frame{position:relative;width:100%;aspect-ratio:16/9;background:#05080e;border:1px solid #2b3b52;border-radius:9px;overflow:hidden;display:grid;place-items:center}
-.preview-frame img{display:block;width:100%;height:100%;object-fit:contain}
-.preview-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#aab8ca}
-.preview-placeholder b{font-size:15px;color:#e8edf6}
-.preview-placeholder span{max-width:460px;font-size:12px;line-height:1.6}
-.preview-error{background:#211923}
-.preview-caption{margin-top:10px;color:#71829a;font-size:11px}
-.monitor-status h2{font:600 18px 'Space Grotesk';margin-bottom:16px}
-.monitor-stat{padding:13px 0;border-bottom:1px solid #243147}
-.monitor-stat span{display:block;color:#8292aa;font-size:11px;margin-bottom:7px}
-.monitor-stat b{display:block;color:#e8edf6;font-size:13px;overflow-wrap:anywhere}
-.monitor-manage{width:100%;margin-top:18px;padding:11px}
-@media(max-width:800px){.monitor-grid{grid-template-columns:1fr}}
-
