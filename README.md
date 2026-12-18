@@ -129,6 +129,7 @@ OPENAI_MODEL=your-model-name
 AI_CONFIDENCE_THRESHOLD=0.72
 AI_REQUEST_TIMEOUT=12
 AI_MAX_CANDIDATES=80
+AI_CONTEXT_TTL_SECONDS=1800
 ```
 
 `OPENAI_BASE_URL` is the provider API root (usually ending in `/v1`); AvatarLive appends `/chat/completions`. The API key stays in the backend container and is never returned to the browser. Check configuration with `GET /api/ai/status`; test a comment with `POST /api/ai/test` and `{"text":"Hello, play a song"}`. AI is disabled by default; existing deterministic event rules continue to work when disabled.

@@ -218,10 +218,12 @@ def ai_conversation_identity(event: LiveEvent) -> tuple[str, str] | None:
 def load_ai_conversation(c: sqlite3.Connection, identity: tuple[str, str] | None) -> list[dict[str, str]]:
     if identity is None:
         return []
+    ttl = max(60, min(86400, int(os.getenv("AI_CONTEXT_TTL_SECONDS", "1800"))))
     rows = c.execute(
         """SELECT role,content FROM ai_conversation_history
-           WHERE platform=? AND user_key=? ORDER BY created_at DESC LIMIT 12""",
-        identity,
+           WHERE platform=? AND user_key=? AND created_at>=?
+           ORDER BY created_at DESC LIMIT 12""",
+        (identity[0], identity[1], time.time() - ttl),
     ).fetchall()
     return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
@@ -246,6 +248,7 @@ def save_ai_conversation(c: sqlite3.Connection, identity: tuple[str, str] | None
              json.dumps(summary, ensure_ascii=False), now + 0.000001),
         ],
     )
+    c.execute("DELETE FROM ai_conversation_history WHERE created_at < ?", (now - 30 * 86400,))
     c.execute(
         """DELETE FROM ai_conversation_history WHERE platform=? AND user_key=?
            AND rowid NOT IN (SELECT rowid FROM ai_conversation_history

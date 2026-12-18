@@ -28,6 +28,7 @@ services:
       AI_CONFIDENCE_THRESHOLD: ${AI_CONFIDENCE_THRESHOLD:-0.72}
       AI_REQUEST_TIMEOUT: ${AI_REQUEST_TIMEOUT:-12}
       AI_MAX_CANDIDATES: ${AI_MAX_CANDIDATES:-80}
+      AI_CONTEXT_TTL_SECONDS: ${AI_CONTEXT_TTL_SECONDS:-1800}
     volumes:
       - ./data:/data
       - ./media:/media:ro
