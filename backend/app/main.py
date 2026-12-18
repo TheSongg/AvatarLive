@@ -255,9 +255,11 @@ class Playback:
         if self.current is None or self.status not in {"playing", "starting"}:
             raise HTTPException(409, "There is no active clip to pause")
         if not self.paused:
-            self.paused = True
             if self.player:
+                media = await self.player.status()
+                self.current_cursor = max(0.0, float(media.get("cursor", 0.0)))
                 await self.player.pause()
+            self.paused = True
             self.status = "paused"
             self.persist_runtime()
             await self.broadcast({"type": "playback_paused", "item": self.current})
@@ -428,6 +430,8 @@ class Playback:
                             last_checkpoint = now
                         await asyncio.sleep(0.3)
             except Exception as exc:
+                if self.player:
+                    self.obs_connected = False
                 self.last_error = str(exc)
                 self.last_failed_item = dict(item)
                 LOG.exception("Playback failed for %s", item.get("path"))
