@@ -74,7 +74,7 @@ FastAPI control API ── WebSocket ── Vue dashboard
 - Media path validation: registered media must resolve inside `AVATARLIVE_MEDIA`.
 - Docker Compose deployment and CI checks.
 
-**Not yet production-ready:** Real OBS playback and seek/resume behavior still need validation on the target machine. Live Douyin/YouTube connectors, AI intent classification, multi-room support, and full-frame decode validation are not yet implemented.
+**Not yet production-ready:** Real OBS playback and seek/resume behavior still need validation on the target machine. The DouyinLive connector is wired into the event pipeline, but end-to-end operation with a real room still needs validation. A YouTube connector, multi-room orchestration, and full-frame decode validation are not yet implemented.
 
 ## Quick start
 
