@@ -46,8 +46,8 @@ class ObsMediaPlayer:
         # once so transient OBS restarts/network blips do not fail a clip.
         last_error: Exception | None = None
         for attempt in range(2):
-            client = self._connect()
             try:
+                client = self._connect()
                 return getattr(client, method)(*args, **kwargs)
             except Exception as exc:
                 last_error = exc
