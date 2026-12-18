@@ -1,4 +1,5 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -351,6 +352,65 @@ class EventProcessingTests(unittest.TestCase):
         self.assertTrue(first["accepted"])
         self.assertTrue(second["accepted"])
         self.assertEqual(len(main.playback.queue_snapshot()), 2)
+
+    def test_builtin_rules_keep_join_separate_from_membership(self):
+        join_rule = main.resolve_event_rule(main.LiveEvent(
+            event_id="join-1", platform="douyin", event_type="join"
+        ))
+        member_rule = main.resolve_event_rule(main.LiveEvent(
+            event_id="member-1", platform="douyin", event_type="membership",
+            membership_kind="paid", membership_level="年度会员"
+        ))
+        fan_rule = main.resolve_event_rule(main.LiveEvent(
+            event_id="fan-1", platform="douyin", event_type="fan_club_join",
+            membership_kind="fan_club"
+        ))
+        self.assertEqual(join_rule["asset_type"], "welcome")
+        self.assertEqual(member_rule["asset_type"], "thanks")
+        self.assertEqual(fan_rule["asset_type"], "thanks")
+        self.assertNotEqual(join_rule["event_type"], member_rule["event_type"])
+        self.assertIsNone(main.resolve_event_rule(main.LiveEvent(
+            event_id="member-unknown", platform="douyin", event_type="membership"
+        )))
+        self.assertIsNone(main.resolve_event_rule(main.LiveEvent(
+            event_id="member-fan", platform="douyin", event_type="membership",
+            membership_kind="fan_club"
+        )))
+
+    def test_rule_conditions_match_gift_amount_and_name(self):
+        rule = {
+            "event_type": "gift", "platform": None,
+            "conditions_json": json.dumps({"gift_name": "rocket", "min_amount": 10}),
+            "asset_tags_json": "[]", "rule_order": 5,
+        }
+        matching = main.LiveEvent(event_id="g1", platform="douyin", event_type="gift",
+                                   gift_name="Rocket", amount=20)
+        low_value = main.LiveEvent(event_id="g2", platform="douyin", event_type="gift",
+                                   gift_name="Rocket", amount=5)
+        wrong_gift = main.LiveEvent(event_id="g3", platform="douyin", event_type="gift",
+                                    gift_name="Rose", amount=20)
+        self.assertTrue(main.rule_matches_event(rule, matching))
+        self.assertFalse(main.rule_matches_event(rule, low_value))
+        self.assertFalse(main.rule_matches_event(rule, wrong_gift))
+
+    def test_specific_rule_overrides_builtin_fallback(self):
+        custom = main.EventRuleIn(
+            name="High value rocket", event_type="gift", platform="douyin",
+            conditions={"gift_name": "rocket", "min_amount": 100},
+            asset_type="thanks", asset_tags=["rocket"], playback_priority=0, rule_order=10,
+        )
+        main.create_event_rule(custom)
+        event = main.LiveEvent(event_id="g4", platform="douyin", event_type="gift",
+                               gift_name="Rocket", amount=200)
+        rule = main.resolve_event_rule(event)
+        self.assertEqual(rule["name"], "High value rocket")
+        self.assertEqual(rule["playback_priority"], 0)
+
+    def test_rule_condition_validation_rejects_unknown_fields(self):
+        with self.assertRaises(HTTPException):
+            main.validate_rule_conditions({"unexpected_field": "x"})
+        with self.assertRaises(HTTPException):
+            main.validate_rule_conditions({"min_gift_count": 1.5})
 
     def test_audit_retention_prunes_old_records(self):
         old_event = self.event("old-event", "user-old", "晴天")

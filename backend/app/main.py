@@ -26,7 +26,9 @@ LOG = logging.getLogger("avatarlive")
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
 EVENT_PRIORITIES = {"gift": 0, "membership": 0, "super_chat": 0, "song_request": 1,
-                    "chat": 2, "follow": 2, "like": 2, "join": 2}
+                    "fan_club_join": 1, "chat": 2, "follow": 2, "like": 2, "join": 2}
+RULE_CONDITION_KEYS = {"gift_name", "membership_kind", "membership_level",
+                       "min_amount", "max_amount", "text_contains", "min_gift_count"}
 SONG_USER_COOLDOWN = max(0.0, float(os.getenv("SONG_USER_COOLDOWN_SECONDS", "60")))
 SONG_GLOBAL_COOLDOWN = max(0.0, float(os.getenv("SONG_GLOBAL_COOLDOWN_SECONDS", "30")))
 EVENT_AUDIT_RETENTION_DAYS = max(1, int(os.getenv("EVENT_AUDIT_RETENTION_DAYS", "30")))
@@ -85,6 +87,35 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY CHECK (id=1), current_item_json TEXT,
             current_cursor REAL NOT NULL DEFAULT 0, sequence INTEGER NOT NULL DEFAULT 0,
             updated_at REAL NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS event_rules (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+            platform TEXT, event_type TEXT NOT NULL, conditions_json TEXT NOT NULL DEFAULT '{}',
+            asset_type TEXT NOT NULL, asset_tags_json TEXT NOT NULL DEFAULT '[]',
+            playback_priority INTEGER NOT NULL DEFAULT 2, rule_order INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL, updated_at REAL NOT NULL)""")
+        defaults = [
+            ("builtin:gift", "Default gift thanks", "gift", "thanks", 0, {}),
+            ("builtin:membership", "Paid membership thanks", "membership", "thanks", 0,
+             {"membership_kind": "paid"}),
+            ("builtin:fan-club-join", "Fan club join thanks", "fan_club_join", "thanks", 1,
+             {"membership_kind": "fan_club"}),
+            ("builtin:super-chat", "Super chat thanks", "super_chat", "thanks", 0, {}),
+            ("builtin:song-request", "Song request", "song_request", "song", 1, {}),
+            ("builtin:follow", "New follower welcome", "follow", "welcome", 2, {}),
+            ("builtin:join", "Ordinary viewer arrival", "join", "welcome", 2, {}),
+            ("builtin:chat", "Chat interaction", "chat", "interaction", 2, {}),
+            ("builtin:like", "Like interaction", "like", "interaction", 2, {}),
+        ]
+        for rule_id, name, event_type, asset_type, priority, conditions in defaults:
+            now = time.time()
+            c.execute(
+                """INSERT OR IGNORE INTO event_rules
+                   (id,name,enabled,platform,event_type,conditions_json,asset_type,
+                    asset_tags_json,playback_priority,rule_order,created_at,updated_at)
+                   VALUES (?,?,1,NULL,?,?,?,'[]',?,0,?,?)""",
+                (rule_id, name, event_type, json.dumps(conditions), asset_type,
+                 priority, now, now),
+            )
 
 
 def media_path(value: str) -> Path:
@@ -114,14 +145,30 @@ class AssetIn(BaseModel):
 class LiveEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     platform: str = "manual"
-    event_type: Literal["gift", "membership", "super_chat", "song_request", "chat", "follow", "like", "join"]
+    event_type: Literal["gift", "membership", "fan_club_join", "super_chat", "song_request", "chat", "follow", "like", "join"]
     user_id: str | None = None
     user_name: str | None = None
     text: str = ""
     song_title: str | None = None
     gift_name: str | None = None
     amount: float | None = None
+    gift_count: int | None = Field(default=None, ge=1)
+    membership_kind: Literal["paid", "fan_club", "free"] | None = None
+    membership_level: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class EventRuleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    event_type: Literal["gift", "membership", "fan_club_join", "super_chat",
+                        "song_request", "chat", "follow", "like", "join"]
+    platform: str | None = None
+    conditions: dict[str, Any] = Field(default_factory=dict)
+    asset_type: Literal["song", "welcome", "thanks", "interaction", "standby", "other"]
+    asset_tags: list[str] = Field(default_factory=list)
+    playback_priority: int = Field(default=2, ge=0, le=3)
+    rule_order: int = 0
+    enabled: bool = True
 
 
 class QueueItem(BaseModel):
@@ -559,32 +606,109 @@ def list_assets(asset_type: str | None = None) -> list[sqlite3.Row]:
         return c.execute("SELECT * FROM assets WHERE enabled=1 ORDER BY asset_type,title").fetchall()
 
 
-def match_asset(event: LiveEvent) -> sqlite3.Row | None:
-    assets = list_assets()
+def validate_rule_conditions(conditions: dict[str, Any]) -> None:
+    unknown = set(conditions) - RULE_CONDITION_KEYS
+    if unknown:
+        raise HTTPException(400, f"Unsupported rule condition(s): {', '.join(sorted(unknown))}")
+    for key in ("min_amount", "max_amount"):
+        if key in conditions:
+            try:
+                value = float(conditions[key])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{key} must be numeric")
+            if value < 0:
+                raise HTTPException(400, f"{key} must be non-negative")
+    if "min_gift_count" in conditions:
+        value = conditions["min_gift_count"]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise HTTPException(400, "min_gift_count must be a positive integer")
+    if "min_amount" in conditions and "max_amount" in conditions:
+        if float(conditions["min_amount"]) > float(conditions["max_amount"]):
+            raise HTTPException(400, "min_amount cannot exceed max_amount")
+    for key in ("gift_name", "membership_kind", "membership_level", "text_contains"):
+        if key in conditions and not isinstance(conditions[key], str):
+            raise HTTPException(400, f"{key} must be a string")
+
+
+def rule_matches_event(rule: dict[str, Any], event: LiveEvent) -> bool:
+    if rule["event_type"] != event.event_type:
+        return False
+    if rule["platform"] and rule["platform"].casefold() != event.platform.casefold():
+        return False
+    conditions = json.loads(rule["conditions_json"])
+    for key in ("gift_name", "membership_kind", "membership_level"):
+        expected = conditions.get(key)
+        actual = getattr(event, key)
+        if expected is not None and (actual or "").casefold() != expected.casefold():
+            return False
+    if "min_amount" in conditions and (event.amount is None or event.amount < float(conditions["min_amount"])):
+        return False
+    if "max_amount" in conditions and (event.amount is None or event.amount > float(conditions["max_amount"])):
+        return False
+    if "min_gift_count" in conditions and (event.gift_count is None or event.gift_count < int(conditions["min_gift_count"])):
+        return False
+    if "text_contains" in conditions and conditions["text_contains"].casefold() not in event.text.casefold():
+        return False
+    return True
+
+
+def resolve_event_rule(event: LiveEvent) -> dict[str, Any] | None:
+    with db() as c:
+        rows = c.execute(
+            "SELECT * FROM event_rules WHERE enabled=1 AND event_type=? ORDER BY rule_order DESC,created_at DESC",
+            (event.event_type,),
+        ).fetchall()
+    rules = [dict(row) for row in rows if rule_matches_event(dict(row), event)]
+    if not rules:
+        return None
+    rules.sort(
+        key=lambda rule: (
+            int(rule["rule_order"]),
+            len(json.loads(rule["conditions_json"])),
+            bool(rule["platform"]),
+            len(json.loads(rule["asset_tags_json"])),
+        ),
+        reverse=True,
+    )
+    return rules[0]
+
+
+def match_asset(event: LiveEvent, rule: dict[str, Any] | None = None) -> sqlite3.Row | None:
+    rule = rule or resolve_event_rule(event)
+    if rule is None:
+        return None
+    candidates = list_assets(rule["asset_type"])
+    required_tags = {tag.casefold() for tag in json.loads(rule["asset_tags_json"])}
+    if required_tags:
+        candidates = [
+            asset for asset in candidates
+            if required_tags.issubset({tag.casefold() for tag in json.loads(asset["tags"])})
+        ]
     if event.event_type == "song_request":
         needle = (event.song_title or event.text).strip().casefold()
-        candidates = [a for a in assets if a["asset_type"] == "song"]
-        for a in candidates:
-            if a["title"].casefold() == needle or needle in [t.casefold() for t in json.loads(a["tags"])]:
-                return a
-        for a in candidates:
-            if needle and needle in a["title"].casefold():
-                return a
-    elif event.event_type in {"gift", "membership", "super_chat"}:
-        candidates = [a for a in assets if a["asset_type"] == "thanks"]
-        terms = [x.casefold() for x in (event.gift_name, event.text) if x]
-        for a in candidates:
-            tags = [t.casefold() for t in json.loads(a["tags"])]
-            if any(term in tags or term in a["title"].casefold() for term in terms):
-                return a
-        return candidates[0] if candidates else None
-    elif event.event_type in {"follow", "join"}:
-        candidates = [a for a in assets if a["asset_type"] == "welcome"]
-        return candidates[0] if candidates else None
-    elif event.event_type in {"chat", "like"}:
-        candidates = [a for a in assets if a["asset_type"] == "interaction"]
-        return candidates[0] if candidates else None
-    return None
+        for asset in candidates:
+            tags = [tag.casefold() for tag in json.loads(asset["tags"])]
+            if asset["title"].casefold() == needle or needle in tags:
+                return asset
+        for asset in candidates:
+            if needle and needle in asset["title"].casefold():
+                return asset
+        return None
+    if event.event_type == "gift" and event.gift_name:
+        gift_key = event.gift_name.strip().casefold()
+        for asset in candidates:
+            tags = [tag.casefold() for tag in json.loads(asset["tags"])]
+            if gift_key in tags or gift_key == asset["title"].casefold():
+                return asset
+    return candidates[0] if candidates else None
+
+
+def serialize_event_rule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    item = dict(row)
+    item["conditions"] = json.loads(item.pop("conditions_json"))
+    item["asset_tags"] = json.loads(item.pop("asset_tags_json"))
+    item["enabled"] = bool(item["enabled"])
+    return item
 
 
 playback = Playback()
@@ -721,7 +845,8 @@ async def ingest_event(event: LiveEvent):
                 write_event_audit(c, event, "rejected", "Song title is empty", now=now)
                 result = {"accepted": False, "matched": False, "reason": "Song title is empty"}
             else:
-                asset = match_asset(event)
+                rule = resolve_event_rule(event)
+                asset = match_asset(event, rule)
                 if asset is None:
                     write_event_audit(
                         c, event, "unmatched", "No matching pre-produced asset",
@@ -741,7 +866,8 @@ async def ingest_event(event: LiveEvent):
                                   "rate_limited": True, "reason": reason}
                     else:
                         queued_item = QueueItem(**asset_to_item(
-                            asset, EVENT_PRIORITIES[event.event_type], event.event_id
+                            asset, int(rule["playback_priority"]) if rule else EVENT_PRIORITIES[event.event_type],
+                            event.event_id
                         ))
                         runtime = c.execute(
                             "SELECT sequence FROM playback_runtime WHERE id=1"
@@ -781,6 +907,64 @@ async def ingest_event(event: LiveEvent):
     elif result.get("message") == "No matching pre-produced asset":
         await playback.broadcast({"type": "event_unmatched", "event": event.model_dump()})
     return result
+
+
+@app.get("/api/event-rules")
+def list_event_rules():
+    with db() as c:
+        rows = c.execute("SELECT * FROM event_rules ORDER BY rule_order DESC,name").fetchall()
+    return [serialize_event_rule(row) for row in rows]
+
+
+@app.post("/api/event-rules", status_code=201)
+def create_event_rule(rule: EventRuleIn):
+    validate_rule_conditions(rule.conditions)
+    rule_id = str(uuid.uuid4())
+    now = time.time()
+    with db() as c:
+        c.execute(
+            """INSERT INTO event_rules
+               (id,name,enabled,platform,event_type,conditions_json,asset_type,
+                asset_tags_json,playback_priority,rule_order,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (rule_id, rule.name, int(rule.enabled), rule.platform, rule.event_type,
+             json.dumps(rule.conditions, ensure_ascii=False), rule.asset_type,
+             json.dumps(rule.asset_tags, ensure_ascii=False), rule.playback_priority,
+             rule.rule_order, now, now),
+        )
+        row = c.execute("SELECT * FROM event_rules WHERE id=?", (rule_id,)).fetchone()
+    return serialize_event_rule(row)
+
+
+@app.put("/api/event-rules/{rule_id}")
+def update_event_rule(rule_id: str, rule: EventRuleIn):
+    validate_rule_conditions(rule.conditions)
+    with db() as c:
+        exists = c.execute("SELECT 1 FROM event_rules WHERE id=?", (rule_id,)).fetchone()
+        if not exists:
+            raise HTTPException(404, "Event rule not found")
+        c.execute(
+            """UPDATE event_rules SET name=?,enabled=?,platform=?,event_type=?,
+               conditions_json=?,asset_type=?,asset_tags_json=?,playback_priority=?,
+               rule_order=?,updated_at=? WHERE id=?""",
+            (rule.name, int(rule.enabled), rule.platform, rule.event_type,
+             json.dumps(rule.conditions, ensure_ascii=False), rule.asset_type,
+             json.dumps(rule.asset_tags, ensure_ascii=False), rule.playback_priority,
+             rule.rule_order, time.time(), rule_id),
+        )
+        row = c.execute("SELECT * FROM event_rules WHERE id=?", (rule_id,)).fetchone()
+    return serialize_event_rule(row)
+
+
+@app.delete("/api/event-rules/{rule_id}")
+def delete_event_rule(rule_id: str):
+    if rule_id.startswith("builtin:"):
+        raise HTTPException(409, "Built-in rules cannot be deleted; disable them instead")
+    with db() as c:
+        result = c.execute("DELETE FROM event_rules WHERE id=?", (rule_id,))
+        if result.rowcount == 0:
+            raise HTTPException(404, "Event rule not found")
+    return {"deleted": True, "id": rule_id}
 
 
 @app.get("/api/events")

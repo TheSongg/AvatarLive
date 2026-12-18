@@ -39,6 +39,44 @@ EVENT_AUDIT_RETENTION_DAYS=30
 
 Set either cooldown to `0` to disable that limit. A rate-limited request returns HTTP 200 with `accepted=false`, `rate_limited=true`, and a reason; it is audited and does not enter the playback queue.
 
+## Configurable event rules
+
+Rules are stored in SQLite and can be managed without changing the playback scheduler:
+
+- `GET /api/event-rules` lists built-in and custom rules.
+- `POST /api/event-rules` creates a rule.
+- `PUT /api/event-rules/{rule_id}` replaces a rule.
+- `DELETE /api/event-rules/{rule_id}` deletes custom rules. Built-in rules can be disabled but not deleted.
+
+A rule can constrain platform, event type, gift name, membership kind/level, amount range,
+gift count, and text; it selects an asset type and required asset tags and assigns playback
+priority (0 is highest, 3 is lowest). Higher `rule_order` wins; ties prefer the more
+specific rule. Conditions support `gift_name`, `membership_kind`, `membership_level`,
+`min_amount`, `max_amount`, `min_gift_count`, and `text_contains`.
+
+Example high-value gift rule:
+
+```json
+{
+  "name": "High value rocket",
+  "event_type": "gift",
+  "platform": "douyin",
+  "conditions": {"gift_name": "rocket", "min_amount": 100},
+  "asset_type": "thanks",
+  "asset_tags": ["rocket"],
+  "playback_priority": 0,
+  "rule_order": 10,
+  "enabled": true
+}
+```
+
+Built-in rules keep ordinary `join`, paid `membership`, and `fan_club_join` as
+separate event types. A normal viewer arrival only selects a welcome asset; it never
+implicitly becomes a paid membership event. The built-in paid-membership rule requires
+`membership_kind=paid`; the fan-club rule requires `membership_kind=fan_club`.
+Platform adapters must explicitly normalize these event types and supply membership
+metadata. The engine does not infer paid membership from a generic join event.
+
 ## Current boundary
 
 All matched events enqueue existing, pre-produced media. Event processing does not invoke text-to-video, image-to-video, avatar-generation, or other real-time video models. Platform authentication, reconnect logic, and official platform adapters remain separate roadmap work.

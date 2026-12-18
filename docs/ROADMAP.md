@@ -35,6 +35,8 @@
 - [ ] Douyin connector after protocol/authentication and platform policy review.
 - [ ] YouTube Live connector using supported official APIs.
 - [x] Event ID deduplication, persistent event audit log, and song-request rate limits.
+- [x] Configurable event rules for gift value/name, membership kind/level, asset tags, and playback priority.
+- [ ] Platform-specific gift valuation and membership-tier normalization in official adapters.
 - [ ] Platform reconnect handling and adapter-level rate limits.
 - [ ] Per-platform feature capability map (chat, gift, membership, follow, etc.).
 
