@@ -28,7 +28,7 @@ const zh: Record<string, string> = {
   'Backend unavailable. Check API URL and backend status.':'后端不可用，请检查 API 地址和后端状态。',
   'Playback action failed':'播放操作失败','Media scan failed':'媒体扫描失败','Conditions must be a JSON object':'条件必须是 JSON 对象',
   'Could not save event rule':'无法保存事件规则','Conditions must contain valid JSON':'条件必须是有效的 JSON',
-  'Delete rule':'删除规则','Could not delete event rule':'无法删除事件规则','Could not update event rule':'无法更新事件规则'
+  'Delete rule':'删除规则','Could not delete event rule':'无法删除事件规则','Could not update event rule':'无法更新事件规则','Enable':'启用','Disable':'停用'
 }
 
 export function setLocale(next: Locale) {
