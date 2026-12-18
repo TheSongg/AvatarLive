@@ -124,15 +124,19 @@ class ObsReconnectTests(unittest.TestCase):
 
         player = ObsMediaPlayer()
         clients = [FakeClient(True), FakeClient(False)]
+        created = []
 
         def connect(**kwargs):
-            return clients.pop(0)
+            client = clients.pop(0)
+            created.append(client)
+            return client
 
         with patch("app.obs_player.obs.ReqClient", side_effect=connect):
             result = player._call("get_version")
         self.assertEqual(result, "ok")
         self.assertIsNotNone(player._client)
-        self.assertTrue(clients == [])
+        self.assertTrue(created[0].disconnected)
+        self.assertIs(created[1], player._client)
 
 
 if __name__ == "__main__":
