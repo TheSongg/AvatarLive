@@ -122,7 +122,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
         <div v-for="(items, type) in grouped" :key="type">
           <h3 class="group-title">{{ type }} <span>{{ items.length }}</span></h3>
           <div v-for="asset in items" :key="asset.id" class="list-row">
-            <div class="asset-icon">▶</div><div class="grow"><b>{{ asset.title }}</b><small>{{ asset.path }}</small><small>{{ asset.width || '—' }}×{{ asset.height || '—' }} · {{ asset.fps || '—' }} fps · {{ asset.duration ? Math.round(asset.duration) + 's' : 'duration unknown' }} · {{ asset.video_codec || 'codec unknown' }}{{ asset.has_audio === false ? ' · no audio' : '' }}</small></div>
+            <div class="asset-icon">▶</div><div class="grow"><b>{{ asset.title }}</b><small>{{ asset.path }}</small><small>{{ asset.width || '—' }}×{{ asset.height || '—' }} · {{ asset.fps || '—' }} fps · {{ asset.duration ? Math.round(asset.duration) + 's' : 'duration unknown' }} · {{ asset.video_codec || 'codec unknown' }} · {{ asset.audio_codec ? 'audio: ' + asset.audio_codec : 'no audio stream' }}</small></div>
             <button @click="enqueue(asset.id)">Queue</button>
           </div>
         </div>
