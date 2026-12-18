@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { locale, setLocale, t } from './i18n'
 
-const api = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const api = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 const assets = ref<any[]>([])
 const state = ref<any>({ status: 'connecting', queue: [], history: [] })
 const events = ref<any[]>([])
