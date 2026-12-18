@@ -48,7 +48,7 @@ def parse_probe_output(payload: dict[str, Any], size_bytes: int) -> dict[str, An
         "duration": round(duration, 3),
         "width": width,
         "height": height,
-        "fps": parse_frame_rate(video.get("avg_frame_rate") or video.get("r_frame_rate")),
+        "fps": parse_frame_rate(video.get("avg_frame_rate")) or parse_frame_rate(video.get("r_frame_rate")),
         "video_codec": video.get("codec_name"),
         "audio_codec": audio.get("codec_name") if audio else None,
         "size_bytes": int(size_bytes),
