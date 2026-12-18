@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .obs_player import ObsMediaPlayer
+from .media_probe import MediaProbeError, probe_media
 
 ROOT = Path(os.getenv("AVATARLIVE_DATA", "/data"))
 MEDIA_ROOT = Path(os.getenv("AVATARLIVE_MEDIA", str(ROOT / "media"))).resolve()
@@ -43,7 +44,14 @@ def init_db() -> None:
             id TEXT PRIMARY KEY, title TEXT NOT NULL, asset_type TEXT NOT NULL,
             path TEXT NOT NULL UNIQUE, tags TEXT NOT NULL DEFAULT '[]',
             duration REAL, enabled INTEGER NOT NULL DEFAULT 1,
-            created_at REAL NOT NULL)""")
+            created_at REAL NOT NULL, width INTEGER, height INTEGER,
+            fps REAL, video_codec TEXT, audio_codec TEXT, size_bytes INTEGER)""")
+        columns = {row["name"] for row in c.execute("PRAGMA table_info(assets)")}
+        migrations = {"width": "INTEGER", "height": "INTEGER", "fps": "REAL",
+                      "video_codec": "TEXT", "audio_codec": "TEXT", "size_bytes": "INTEGER"}
+        for name, sql_type in migrations.items():
+            if name not in columns:
+                c.execute(f"ALTER TABLE assets ADD COLUMN {name} {sql_type}")
         c.execute("""CREATE TABLE IF NOT EXISTS seen_events (
             event_id TEXT PRIMARY KEY, created_at REAL NOT NULL)""")
 
@@ -70,7 +78,6 @@ class AssetIn(BaseModel):
     asset_type: Literal["song", "welcome", "thanks", "interaction", "standby", "other"]
     path: str
     tags: list[str] = Field(default_factory=list)
-    duration: float | None = Field(default=None, gt=0)
 
 
 class LiveEvent(BaseModel):
@@ -382,21 +389,30 @@ def assets(asset_type: str | None = None):
 @app.post("/api/assets", status_code=201)
 def add_asset(data: AssetIn):
     path = media_path(data.path)
+    try:
+        metadata = probe_media(path)
+    except MediaProbeError as exc:
+        raise HTTPException(422, f"Media validation failed: {exc}")
     asset_id = str(uuid.uuid4())
     try:
         with db() as c:
-            c.execute("INSERT INTO assets VALUES (?,?,?,?,?,?,1,?)",
-                      (asset_id, data.title, data.asset_type, str(path),
-                       json.dumps(data.tags, ensure_ascii=False), data.duration, time.time()))
+            c.execute("""INSERT INTO assets
+                (id,title,asset_type,path,tags,duration,enabled,created_at,
+                 width,height,fps,video_codec,audio_codec,size_bytes)
+                VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?,?)""",
+                (asset_id, data.title, data.asset_type, str(path),
+                 json.dumps(data.tags, ensure_ascii=False), metadata["duration"], time.time(),
+                 metadata["width"], metadata["height"], metadata["fps"],
+                 metadata["video_codec"], metadata["audio_codec"], metadata["size_bytes"]))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This media path is already registered")
-    return {"id": asset_id, **data.model_dump(), "path": str(path), "enabled": True}
+    return {"id": asset_id, **data.model_dump(), "path": str(path), "enabled": True, **metadata}
 
 
 @app.post("/api/assets/scan")
 def scan_assets():
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
-    added = 0
+    added, scanned, skipped = 0, 0, []
     for path in MEDIA_ROOT.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
             continue
@@ -405,16 +421,28 @@ def scan_assets():
             resolved.relative_to(MEDIA_ROOT)
         except ValueError:
             continue
+        scanned += 1
+        try:
+            metadata = probe_media(resolved)
+        except MediaProbeError as exc:
+            skipped.append({"path": str(resolved.relative_to(MEDIA_ROOT)), "reason": str(exc)})
+            continue
         parts = path.relative_to(MEDIA_ROOT).parts
         folder = parts[0].lower() if len(parts) > 1 else "other"
         asset_type = folder if folder in ASSET_TYPES else "other"
         with db() as c:
             before = c.total_changes
-            c.execute("INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?,1,?)",
-                      (str(uuid.uuid5(uuid.NAMESPACE_URL, str(resolved))), resolved.stem, asset_type,
-                       str(resolved), "[]", None, time.time()))
+            c.execute("""INSERT OR IGNORE INTO assets
+                (id,title,asset_type,path,tags,duration,enabled,created_at,
+                 width,height,fps,video_codec,audio_codec,size_bytes)
+                VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?,?)""",
+                (str(uuid.uuid5(uuid.NAMESPACE_URL, str(resolved))), resolved.stem, asset_type,
+                 str(resolved), "[]", metadata["duration"], time.time(),
+                 metadata["width"], metadata["height"], metadata["fps"],
+                 metadata["video_codec"], metadata["audio_codec"], metadata["size_bytes"]))
             added += c.total_changes - before
-    return {"indexed": added, "media_root": str(MEDIA_ROOT)}
+    return {"scanned": scanned, "indexed": added, "skipped": skipped,
+            "media_root": str(MEDIA_ROOT)}
 
 
 @app.post("/api/events")
