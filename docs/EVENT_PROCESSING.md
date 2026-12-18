@@ -83,6 +83,10 @@ When `AI_INTENT_ENABLED=true`, normalized `chat` events are sent to the configur
 
 If the model returns no valid asset or confidence is below `AI_CONFIDENCE_THRESHOLD`, the event is audited as unmatched. If the provider times out or errors, the event is audited as `ai_error` and is not played. `response_text` and keywords are stored in the event audit payload for operator review; they are not spoken. The AI test endpoint does not enqueue media. Configuration is environment-based; restart the backend after changing `.env`. Keep `OPENAI_API_KEY` private.
 
+### Per-viewer conversation context
+
+AI chat classification can use short-term conversation context for the same viewer, so follow-ups such as “the previous song” can be interpreted against recent comments. Context is isolated by platform and a SHA-256 hash of the viewer ID (or normalized display name when no ID is supplied); raw viewer identifiers are not stored in this context table. The last 12 message records (up to six user/assistant turns) are retained per viewer. Events without a stable viewer identity are classified without history. Duplicate events and provider failures do not extend the conversation. Context is local SQLite data and is retained until the database is deleted; there is currently no dashboard control to clear an individual viewer's context.
+
 ## Current boundary
 
 All matched events enqueue existing, pre-produced media. Event processing does not invoke text-to-video, image-to-video, avatar-generation, or other real-time video models. Platform authentication, reconnect logic, and official platform adapters remain separate roadmap work.

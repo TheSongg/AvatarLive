@@ -1120,11 +1120,12 @@ async def ingest_event(event: LiveEvent):
             already_seen = c.execute(
                 "SELECT 1 FROM seen_events WHERE event_id=?", (event.event_id,)
             ).fetchone()
+            if not already_seen:
+                ai_history = load_ai_conversation(c, ai_identity)
         try:
             if already_seen:
                 ai_decision = None
             else:
-                ai_history = load_ai_conversation(c, ai_identity)
                 candidates = [
                     {"id": row["id"], "title": row["title"], "asset_type": row["asset_type"],
                      "tags": json.loads(row["tags"])}
