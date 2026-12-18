@@ -886,7 +886,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="AvatarLive API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv(
-    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
+    "CORS_ORIGINS", "http://localhost:8999,http://127.0.0.1:8999,http://localhost:5173,http://127.0.0.1:5173").split(","),
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 
@@ -1071,30 +1071,32 @@ async def ingest_event(event: LiveEvent):
         except Exception as exc:
             ai_error = str(exc)[:500]
             LOG.warning("AI intent classification failed: %s", ai_error)
+
     event_key = normalize_song_key(event.song_title or event.text) if event.event_type == "song_request" else None
     queued_item: QueueItem | None = None
     queued_sequence: int | None = None
     result: dict[str, Any]
+    decision_done = False
 
     # Event identity, cooldown reservation, durable queue insertion, and audit
-    # decision share one transaction. A crash cannot consume an event without
-    # either recording its terminal decision or durably queueing its clip.
+    # decision share one transaction.
     with db() as c:
         try:
             c.execute("INSERT INTO seen_events VALUES (?,?)", (event.event_id, now))
         except sqlite3.IntegrityError:
             write_event_audit(c, event, "duplicate", "event_id has already been processed", now=now)
             result = {"accepted": False, "duplicate": True}
+            decision_done = True
         else:
             if event.event_type == "song_request" and not event_key:
                 write_event_audit(c, event, "rejected", "Song title is empty", now=now)
                 result = {"accepted": False, "matched": False, "reason": "Song title is empty"}
+                decision_done = True
             elif event.event_type == "chat" and ai_intent_enabled() and ai_error:
-                write_event_audit(
-                    c, event, "ai_error", ai_error, event_key=event_key, now=now,
-                )
+                write_event_audit(c, event, "ai_error", ai_error, now=now)
                 result = {"accepted": False, "matched": False, "ai_error": True,
                           "reason": "AI intent service failed"}
+                decision_done = True
             else:
                 rule = resolve_event_rule(event)
                 if event.event_type == "chat" and ai_intent_enabled():
@@ -1103,54 +1105,53 @@ async def ingest_event(event: LiveEvent):
                         "SELECT * FROM assets WHERE id=? AND enabled=1 AND asset_type!='standby'",
                         (selected_id,),
                     ).fetchone() if selected_id else None
-                    if asset is None:
-                        reason_text = "AI did not select a valid pre-produced asset"
-                        write_event_audit(
-                            c, event, "unmatched", reason_text, event_key=event_key,
-                            now=now, ai_decision=ai_decision,
-                        )
-                        result = {"accepted": True, "matched": False,
-                                  "message": reason_text, "ai_decision": ai_decision}
                 else:
                     asset = match_asset(event, rule)
-                if not (event.event_type == "chat" and ai_intent_enabled() and asset is None and result if "result" in locals() else False):
-                    if asset is None:
+
+                if asset is None:
+                    reason_text = (
+                        "AI did not select a valid pre-produced asset"
+                        if event.event_type == "chat" and ai_intent_enabled()
+                        else "No matching pre-produced asset"
+                    )
+                    write_event_audit(
+                        c, event, "unmatched", reason_text,
+                        event_key=event_key, now=now, ai_decision=ai_decision,
+                    )
+                    result = {"accepted": True, "matched": False,
+                              "message": reason_text, "ai_decision": ai_decision}
+                    decision_done = True
+
+                if not decision_done:
+                    effective_event_key = event_key
+                    reason = None
+                    ai_song_request = (
+                        event.event_type == "chat" and ai_decision is not None
+                        and ai_decision.get("intent") == "song_request"
+                        and asset["asset_type"] == "song"
+                    )
+                    if event.event_type == "song_request":
+                        reason = check_song_request_cooldown(c, event, event_key, now)
+                    elif ai_song_request:
+                        effective_event_key = normalize_song_key(asset["title"])
+                        reason = check_song_request_cooldown(c, event, effective_event_key, now)
+
+                    if reason:
                         write_event_audit(
-                            c, event, "unmatched", "No matching pre-produced asset",
-                            event_key=event_key, now=now, ai_decision=ai_decision,
+                            c, event, "rate_limited", reason, asset["id"],
+                            effective_event_key, now, ai_decision=ai_decision,
                         )
-                        result = {"accepted": True, "matched": False,
-                                  "message": "No matching pre-produced asset",
+                        result = {"accepted": False, "matched": True,
+                                  "rate_limited": True, "reason": reason,
                                   "ai_decision": ai_decision}
+                        decision_done = True
                     else:
-                        reason = None
-                        effective_event_key = event_key
-                        if event.event_type == "song_request":
-                            reason = check_song_request_cooldown(c, event, event_key, now)
-                        elif (event.event_type == "chat" and ai_decision
-                              and ai_decision.get("intent") == "song_request"
-                              and asset["asset_type"] == "song"):
-                            effective_event_key = normalize_song_key(asset["title"])
-                            reason = check_song_request_cooldown(c, event, effective_event_key, now)
-                        if reason:
-                            write_event_audit(
-                                c, event, "rate_limited", reason, asset["id"],
-                                effective_event_key, now, ai_decision=ai_decision,
-                            )
-                            result = {"accepted": False, "matched": True,
-                                      "rate_limited": True, "reason": reason,
-                                      "ai_decision": ai_decision}
-                        else:
-                            priority = (
-                                1 if event.event_type == "chat" and ai_decision
-                                and ai_decision.get("intent") == "song_request"
-                                and asset["asset_type"] == "song"
-                                else int(rule["playback_priority"]) if rule
-                                else EVENT_PRIORITIES[event.event_type]
-                            )
-                            queued_item = QueueItem(**asset_to_item(
-                                asset, priority, event.event_id
-                            ))
+                        priority = (
+                            1 if ai_song_request
+                            else int(rule["playback_priority"]) if rule
+                            else EVENT_PRIORITIES[event.event_type]
+                        )
+                        queued_item = QueueItem(**asset_to_item(asset, priority, event.event_id))
                         runtime = c.execute(
                             "SELECT sequence FROM playback_runtime WHERE id=1"
                         ).fetchone()
@@ -1183,12 +1184,17 @@ async def ingest_event(event: LiveEvent):
                                   "ai_decision": ai_decision}
 
     if queued_item is not None and queued_sequence is not None:
-        # No await occurs between the transaction commit and this in-memory
-        # mirror, so the playback task cannot observe a half-applied enqueue.
         playback.enqueue_committed(queued_item, queued_sequence)
-        await playback.broadcast({"type": "queue_updated", "item": queued_item.model_dump()})
-    elif result.get("message") == "No matching pre-produced asset":
-        await playback.broadcast({"type": "event_unmatched", "event": event.model_dump()})
+        await playback.broadcast({"type": "queue_updated", "item": queued_item.model_dump(),
+                                  "ai_decision": ai_decision})
+    elif result.get("message") == "No matching pre-produced asset" or (
+        result.get("matched") is False and result.get("ai_decision") is not None
+    ):
+        await playback.broadcast({"type": "event_unmatched", "event": event.model_dump(),
+                                  "ai_decision": ai_decision})
+    elif ai_decision is not None:
+        await playback.broadcast({"type": "ai_intent_decision", "event": event.model_dump(),
+                                  "ai_decision": ai_decision})
     return result
 
 
