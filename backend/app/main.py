@@ -218,7 +218,11 @@ def ai_conversation_identity(event: LiveEvent) -> tuple[str, str] | None:
 def load_ai_conversation(c: sqlite3.Connection, identity: tuple[str, str] | None) -> list[dict[str, str]]:
     if identity is None:
         return []
-    ttl = max(60, min(86400, int(os.getenv("AI_CONTEXT_TTL_SECONDS", "1800"))))
+    try:
+        ttl = int(os.getenv("AI_CONTEXT_TTL_SECONDS", "1800"))
+    except ValueError:
+        ttl = 1800
+    ttl = max(60, min(86400, ttl))
     rows = c.execute(
         """SELECT role,content FROM ai_conversation_history
            WHERE platform=? AND user_key=? AND created_at>=?
