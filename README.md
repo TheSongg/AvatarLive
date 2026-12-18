@@ -80,7 +80,32 @@ Platform adapters are added behind a common interface. Platform-specific access,
 
 ## Quick start
 
-The runnable backend and deployment instructions will be added in the initial implementation commits. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/MEDIA_LIBRARY.md](docs/MEDIA_LIBRARY.md) for the media contract.
+Requirements: Docker Engine and Docker Compose.
+
+1. Clone the repository.
+2. Put pre-produced video files into `media/song`, `media/welcome`, `media/thanks`, `media/interaction`, and `media/standby`.
+3. Start the services:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+4. Open the dashboard at `http://localhost:5173`.
+5. Index files:
+
+   ```bash
+   curl -X POST http://localhost:8000/api/assets/scan
+   ```
+
+6. Check the API at `http://localhost:8000/docs`.
+
+Send a development song-request event:
+
+```bash
+python scripts/send_demo_event.py --type song_request --song "晴天"
+```
+
+The initial scheduler currently simulates clip timing; it does **not yet send media to OBS**. Actual OBS/FFmpeg playback is a required next milestone before using this project for a real livestream. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/MEDIA_LIBRARY.md](docs/MEDIA_LIBRARY.md).
 
 ## Safety and operational notes
 
