@@ -684,6 +684,7 @@ class Playback:
 
             interrupted = skipped = False
             cursor = 0.0
+            last_progress_broadcast = time.monotonic()
             try:
                 if self.player is None:
                     duration = float(item.get("duration") or 30.0)
@@ -703,7 +704,13 @@ class Playback:
                         await asyncio.sleep(0.2)
                         elapsed += 0.2
                         self.current_cursor = elapsed
-                        if time.monotonic() - last_checkpoint >= 2.0:
+                        now = time.monotonic()
+                        if now - last_progress_broadcast >= 1.0:
+                            await self.broadcast({"type": "playback_progress", "item_id": item["id"],
+                                                  "position": self.current_cursor, "status": self.status,
+                                                  "paused": self.paused})
+                            last_progress_broadcast = now
+                        if now - last_checkpoint >= 2.0:
                             self.persist_runtime()
                             last_checkpoint = time.monotonic()
                     cursor = elapsed
@@ -733,6 +740,11 @@ class Playback:
                         self.current_cursor = max(0.0, float(media.get("cursor", 0.0)))
                         state = media["state"].upper()
                         now = time.monotonic()
+                        if now - last_progress_broadcast >= 1.0:
+                            await self.broadcast({"type": "playback_progress", "item_id": item["id"],
+                                                  "position": self.current_cursor, "status": self.status,
+                                                  "paused": self.paused})
+                            last_progress_broadcast = now
                         if state.endswith("PLAYING"):
                             observed_playing = True
                         if media["cursor"] > last_cursor + 0.05:

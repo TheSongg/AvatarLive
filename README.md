@@ -154,3 +154,8 @@ The dashboard exposes the current playback controls. The HTTP API is documented 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+## Browser video preview
+
+The dashboard includes a muted HTML5 video preview of the currently scheduled pre-produced asset. The browser reads the indexed file through `GET /api/assets/{asset_id}/stream`, which supports single byte ranges (`206 Partial Content`) for efficient loading and seeking. WebSocket is used for playback commands, lifecycle events, and one-second progress updates; video bytes are not relayed through WebSocket. OBS independently reads the same host-accessible media file and remains the official broadcast output.

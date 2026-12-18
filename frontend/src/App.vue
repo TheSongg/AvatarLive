@@ -323,6 +323,14 @@ onMounted(() => {
     socket = new WebSocket(api.replace(/^http/, 'ws') + '/ws')
     socket.onmessage = e => {
       const item = JSON.parse(e.data)
+      if (item.type === 'playback_progress') {
+        if (state.value.current?.id === item.item_id) {
+          state.value.current_cursor = item.position
+          state.value.status = item.status
+          state.value.paused = item.paused
+        }
+        return
+      }
       events.value.unshift(item)
       events.value = events.value.slice(0, 30)
       if (['playback_started', 'playback_finished', 'playback_interrupted', 'playback_skipped', 'queue_updated', 'queue_cleared', 'playback_paused', 'playback_resumed', 'p0_overlay_starting', 'p0_overlay_started', 'p0_overlay_finished', 'p0_overlay_error', 'p0_overlay_skip_requested'].includes(item.type)) refresh()
