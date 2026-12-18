@@ -52,7 +52,7 @@ Example:
 }
 ```
 
-A file with no audio stream is still a valid video asset, because welcome or standby clips may intentionally be silent. Song assets should contain their complete performance audio track.
+A file with no audio stream is still a valid welcome, thanks, interaction, or standby asset because these clips may intentionally be silent. A file placed in the `song/` folder or registered as type `song` must contain an embedded audio stream; otherwise it is rejected with a clear validation reason.
 
 ## Asset types
 
