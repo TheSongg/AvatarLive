@@ -4,6 +4,7 @@ import { locale, setLocale, t } from './i18n'
 
 const api = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 const assets = ref<any[]>([])
+const platformStatus = ref<any>({ enabled: false, configured: false, connected: false, status: 'not_configured' })
 const state = ref<any>({ status: 'connecting', queue: [], history: [] })
 const basePreview = ref<HTMLVideoElement | null>(null)
 const p0Preview = ref<HTMLVideoElement | null>(null)
@@ -62,18 +63,20 @@ const ruleForm = ref<any>({
 
 async function refresh() {
   try {
-    const [a, s, r, history, ai] = await Promise.all([
+    const [a, s, r, history, ai, douyin] = await Promise.all([
       fetch(api + '/api/assets?include_disabled=true').then(r => r.json()),
       fetch(api + '/api/playback').then(r => r.json()),
       fetch(api + '/api/event-rules').then(r => r.json()),
       fetch(api + '/api/events?limit=100' + (auditDecision.value ? '&decision=' + encodeURIComponent(auditDecision.value) : '')).then(r => r.json()),
-      fetch(api + '/api/ai/status').then(r => r.json())
+      fetch(api + '/api/ai/status').then(r => r.json()),
+      fetch(api + '/api/platforms/douyin/status').then(r => r.json())
     ])
     assets.value = a
     state.value = s
     rules.value = r
     auditEvents.value = history
     aiStatus.value = ai
+    platformStatus.value = douyin
     auditError.value = ''
     online.value = true
     error.value = ''
@@ -323,6 +326,7 @@ onMounted(() => {
     socket = new WebSocket(api.replace(/^http/, 'ws') + '/ws')
     socket.onmessage = e => {
       const item = JSON.parse(e.data)
+      if (item.type === 'platform_status' && item.platform === 'douyin') { platformStatus.value = item; return }
       if (item.type === 'playback_progress') {
         if (state.value.current?.id === item.item_id) {
           state.value.current_cursor = item.position
@@ -396,6 +400,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       <article><span>{{ t('Queued items') }}</span><b>{{ state.queue?.length || 0 }}</b></article>
       <article><span>{{ t('Recent events') }}</span><b>{{ events.length }}</b></article>
       <article><span>{{ t('AI intent') }}</span><b>{{ aiStatus.enabled ? (aiStatus.configured ? t('Ready') : t('Configuration missing')) : t('Disabled') }}</b><small>{{ aiStatus.model || t('No model configured') }}</small></article>
+      <article><span>{{ t('Douyin connection') }}</span><b>{{ platformStatus.connected ? t('Connected') : (platformStatus.enabled ? t('Reconnecting') : t('Not configured')) }}</b><small>{{ platformStatus.live_id ? t('Room') + ': ' + platformStatus.live_id : t('Set DOUYINLIVE_ROOM_ID') }}</small></article>
     </section>
     <section class="columns">
       <article class="panel">
@@ -518,7 +523,7 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
       </div>
     </section>
     <section class="panel event-panel"><div class="panel-head"><div><h2>{{ t('Live event feed') }}</h2><small>{{ t('Normalized events and playback notifications') }}</small></div></div>
-      <div v-for="(event, i) in events" :key="i" class="event"><code>{{ event.type }}</code><span>{{ event.item?.title || event.event?.text || event.item?.asset_type || 'System event' }}</span></div>
+      <div v-for="(event, i) in events" :key="i" class="event"><code>{{ event.type }}</code><span>{{ event.type === 'platform_event' ? ((event.user_name || t('Unknown user')) + ': ' + (event.text || event.gift_name || event.event_type)) : (event.item?.title || event.event?.text || event.item?.asset_type || 'System event') }}</span></div>
       <div v-if="!events.length" class="empty">{{ t('Waiting for events') }}</div>
     </section>
     <section class="panel audit-panel">
