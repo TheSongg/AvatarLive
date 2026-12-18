@@ -67,3 +67,15 @@ curl -X POST http://localhost:8000/api/playback/retry
 - The playback status response exposes `obs_connected` and the most recently observed `obs_status` for diagnosis.
 - A standby asset is expected to loop continuously. An OBS ENDED/STOPPED state for standby is treated as a playback failure rather than silently leaving the stream without standby video.
 - Reconnection is best-effort: an OBS server outage longer than the request retry window still fails the current clip, records it as the most recent failure, and allows the scheduler to continue.
+
+
+## Durable queue and restart recovery
+
+The scheduler persists pending queue entries, interrupted clips, the active item, and its latest playback cursor in SQLite. The active cursor is checkpointed approximately every two seconds while a clip is playing. On startup, pending entries retain priority/FIFO order; interrupted and previously active clips are restored as resumable work.
+
+A process restart intentionally clears the paused flag and starts the recovered clip again from the last durable cursor. This avoids assuming OBS retained its previous decoder state. Missing media files are dropped during recovery and written to the backend log. Cursor recovery is best-effort and remains subject to OBS seek/keyframe behavior.
+
+The persistence tables are created automatically and do not require manual database migration:
+- `playback_queue`: pending queue entries and their sequence numbers.
+- `playback_resume`: interrupted clips in stack order.
+- `playback_runtime`: active item, latest cursor checkpoint, and sequence counter.
