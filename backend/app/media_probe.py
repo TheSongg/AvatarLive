@@ -87,3 +87,8 @@ def probe_media(path: str | Path, *, timeout: float = 20.0) -> dict[str, Any]:
     except OSError as exc:
         raise MediaProbeError(f"Could not read file metadata: {exc}")
     return parse_probe_output(payload, size_bytes)
+
+
+def validate_asset_type(asset_type: str, metadata: dict[str, Any]) -> None:
+    if asset_type == "song" and not metadata.get("has_audio"):
+        raise MediaProbeError("Song assets must contain an embedded audio stream")
