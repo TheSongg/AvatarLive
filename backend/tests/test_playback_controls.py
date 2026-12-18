@@ -139,5 +139,67 @@ class ObsReconnectTests(unittest.TestCase):
         self.assertIs(created[1], player._client)
 
 
+
+class PlaybackPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.original_db = main.DB_PATH
+        main.DB_PATH = Path(self.temp.name) / "playback-test.db"
+        main.init_db()
+
+    def tearDown(self):
+        main.DB_PATH = self.original_db
+        self.temp.cleanup()
+
+    def make_item(self, title, priority=1, cursor=None):
+        item = {
+            "id": title, "asset_id": title, "title": title, "asset_type": "song",
+            "path": str(Path(self.temp.name) / f"{title}.mp4"),
+            "priority": priority, "source_event": None, "created_at": 123.0,
+            "duration": 120.0,
+        }
+        Path(item["path"]).write_bytes(b"test")
+        if cursor is not None:
+            item["_resume_cursor"] = cursor
+        return item
+
+    def test_restores_pending_queue_in_priority_fifo_order(self):
+        async def scenario():
+            first = main.Playback()
+            await first.enqueue(main.QueueItem(**self.make_item("song-a")))
+            await first.enqueue(main.QueueItem(**self.make_item("gift", priority=0)))
+            second = main.Playback()
+            restored = second.restore_runtime()
+            self.assertEqual(restored["queued"], 2)
+            self.assertEqual([x["title"] for x in second.queue_snapshot()], ["gift", "song-a"])
+        asyncio.run(scenario())
+
+    def test_restores_active_clip_as_resume_work_at_checkpoint(self):
+        first = main.Playback()
+        first.current = self.make_item("active")
+        first.current_cursor = 37.5
+        first.resume_stack = [self.make_item("interrupted", cursor=12.0)]
+        first.persist_runtime()
+
+        second = main.Playback()
+        restored = second.restore_runtime()
+        self.assertEqual(restored["resume"], 2)
+        self.assertEqual(second.resume_stack[0]["_resume_cursor"], 12.0)
+        self.assertEqual(second.resume_stack[1]["_resume_cursor"], 37.5)
+        self.assertIsNone(second.current)
+        self.assertFalse(second.paused)
+
+    def test_drops_missing_media_during_recovery(self):
+        first = main.Playback()
+        missing = self.make_item("gone")
+        Path(missing["path"]).unlink()
+        first.current = missing
+        first.persist_runtime()
+        second = main.Playback()
+        restored = second.restore_runtime()
+        self.assertEqual(restored["resume"], 0)
+        self.assertEqual(second.resume_stack, [])
+
+
 if __name__ == "__main__":
     unittest.main()
