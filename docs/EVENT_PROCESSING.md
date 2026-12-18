@@ -19,7 +19,7 @@ curl "http://localhost:8000/api/events?limit=100"
 curl "http://localhost:8000/api/events?decision=rate_limited&limit=50"
 ```
 
-`GET /api/events` accepts `limit` from 1 to 200 and an optional exact `decision` filter.
+`GET /api/events` accepts `limit` from 1 to 200 and an optional exact `decision` filter. The dashboard's Event audit history panel reads this endpoint and can filter `queued`, `unmatched`, `rate_limited`, `rejected`, and `duplicate` decisions. The audit panel is separate from the transient WebSocket event feed.
 
 ## Song request throttling
 

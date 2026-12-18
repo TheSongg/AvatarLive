@@ -6,6 +6,9 @@ const api = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 const assets = ref<any[]>([])
 const state = ref<any>({ status: 'connecting', queue: [], history: [] })
 const events = ref<any[]>([])
+const auditEvents = ref<any[]>([])
+const auditDecision = ref('')
+const auditError = ref('')
 const error = ref('')
 const online = ref(false)
 const busy = ref(false)
@@ -20,14 +23,17 @@ const ruleForm = ref<any>({
 
 async function refresh() {
   try {
-    const [a, s, r] = await Promise.all([
+    const [a, s, r, history] = await Promise.all([
       fetch(api + '/api/assets').then(r => r.json()),
       fetch(api + '/api/playback').then(r => r.json()),
-      fetch(api + '/api/event-rules').then(r => r.json())
+      fetch(api + '/api/event-rules').then(r => r.json()),
+      fetch(api + '/api/events?limit=100' + (auditDecision.value ? '&decision=' + encodeURIComponent(auditDecision.value) : '')).then(r => r.json())
     ])
     assets.value = a
     state.value = s
     rules.value = r
+    auditEvents.value = history
+    auditError.value = ''
     online.value = true
     error.value = ''
   } catch {
@@ -35,6 +41,28 @@ async function refresh() {
     error.value = t('Backend unavailable. Check API URL and backend status.')
   }
 }
+async function loadAudit() {
+  try {
+    const query = auditDecision.value ? '&decision=' + encodeURIComponent(auditDecision.value) : ''
+    const response = await fetch(api + '/api/events?limit=100' + query)
+    if (!response.ok) throw new Error(t('Could not load event history'))
+    auditEvents.value = await response.json()
+    auditError.value = ''
+  } catch (e: any) {
+    auditError.value = e.message || t('Could not load event history')
+  }
+}
+function formatTimestamp(value: number) {
+  return new Date(value * 1000).toLocaleString(locale.value === 'zh-CN' ? 'zh-CN' : 'en-AU')
+}
+function decisionLabel(value: string) {
+  const labels: Record<string, string> = {
+    queued: 'Queued', unmatched: 'Unmatched', rate_limited: 'Rate limited',
+    rejected: 'Rejected', duplicate: 'Duplicate'
+  }
+  return t(labels[value] || value)
+}
+
 async function action(path: string, method = 'POST') {
   if (busy.value) return
   busy.value = true
@@ -300,6 +328,33 @@ onUnmounted(() => { window.clearInterval(poll); socket?.close() })
     <section class="panel event-panel"><div class="panel-head"><div><h2>{{ t('Live event feed') }}</h2><small>{{ t('Normalized events and playback notifications') }}</small></div></div>
       <div v-for="(event, i) in events" :key="i" class="event"><code>{{ event.type }}</code><span>{{ event.item?.title || event.event?.text || event.item?.asset_type || 'System event' }}</span></div>
       <div v-if="!events.length" class="empty">{{ t('Waiting for events') }}</div>
+    </section>
+    <section class="panel audit-panel">
+      <div class="panel-head">
+        <div><h2>{{ t('Event audit history') }}</h2><small>{{ t('Persistent event decisions from SQLite') }}</small></div>
+        <div class="audit-actions">
+          <select v-model="auditDecision" @change="loadAudit">
+            <option value="">{{ t('All decisions') }}</option>
+            <option value="queued">{{ t('Queued') }}</option>
+            <option value="unmatched">{{ t('Unmatched') }}</option>
+            <option value="rate_limited">{{ t('Rate limited') }}</option>
+            <option value="rejected">{{ t('Rejected') }}</option>
+            <option value="duplicate">{{ t('Duplicate') }}</option>
+          </select>
+          <button @click="loadAudit">{{ t('Refresh history') }}</button>
+        </div>
+      </div>
+      <p v-if="auditError" class="audit-error">{{ auditError }}</p>
+      <div v-for="item in auditEvents" :key="item.id" class="audit-row">
+        <div class="audit-main">
+          <div class="audit-title"><b>{{ item.event_type }}</b><span class="decision" :class="item.decision">{{ decisionLabel(item.decision) }}</span></div>
+          <small>{{ item.platform }} · {{ item.user_name || item.user_id || t('Unknown user') }} · {{ formatTimestamp(item.created_at) }}</small>
+          <small v-if="item.reason" class="audit-reason">{{ item.reason }}</small>
+          <small v-else-if="item.event_key">{{ t('Event key:') }} {{ item.event_key }}</small>
+        </div>
+        <code>#{{ item.id }}</code>
+      </div>
+      <div v-if="!auditEvents.length && !auditError" class="empty">{{ t('No audit records') }}</div>
     </section>
     <footer>AvatarLive · Local-first · Pre-produced media playback</footer>
   </main>
