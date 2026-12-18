@@ -61,6 +61,7 @@ FastAPI control API ── WebSocket ── Vue dashboard
 - FastAPI backend, SQLite media catalog, event ingestion, idempotency, and WebSocket updates.
 - FFprobe-backed media validation and metadata indexing (duration, resolution, frame rate, codecs, file size), plus title/tag matching.
 - Priority scheduler with P0 preemption, cursor-based resume, and standby looping.
+- SQLite-backed playback queue and restart recovery for pending, interrupted, and active clips.
 - OBS WebSocket v5 playback through one configured Media Source.
 - Dashboard controls: pause, resume, skip current clip, clear waiting queue, retry the last failed clip.
 - Media path validation: registered media must resolve inside `AVATARLIVE_MEDIA`.
